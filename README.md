@@ -59,6 +59,8 @@ Needs the `devtunnel` CLI, plus Claude Code or Copilot CLI. Node is not needed f
    It should end with "Hub reached".
 3. Restart any open Claude or Copilot session.
 
+If that machine sets `HTTP_PROXY`, also set `NO_PROXY` to include `127.0.0.1,localhost`, or Claude and Copilot may send bridge calls to the proxy. The script already covers curl.
+
 The script adds the MCP server to Claude Code and Copilot CLI for your user. For Claude Code it also adds three hooks to `settings.json` (after saving a copy as `settings.json.before-context-bridge`) that tell a running session when something new arrives. Those hooks send the hub each hook event, including tool output; the hub uses only the session id and event name and stores neither prompts nor tool output.
 
 ## Try it

@@ -8,7 +8,7 @@ $dir = Join-Path $HOME '.context-bridge'
 New-Item -ItemType Directory -Force $dir | Out-Null
 $curlFile = Join-Path $dir 'curl.txt'
 # WriteAllText avoids the byte order mark that Windows PowerShell adds.
-[IO.File]::WriteAllText($curlFile, "header = \`"Authorization: Bearer $token\`"\`nsilent\`n")
+[IO.File]::WriteAllText($curlFile, "header = \`"Authorization: Bearer $token\`"\`nsilent\`nnoproxy = \`"127.0.0.1\`"\`n")
 
 $found = $false
 if (Get-Command claude -ErrorAction SilentlyContinue) {
