@@ -68,6 +68,14 @@ async function stopHub() {
   await closed;
 }
 
+/** The 8.3 name Windows made for a file, such as ENV~1 for .env, or null if there is none. */
+function shortName(file) {
+  if (!isWindows) return null;
+  const r = spawnSync('cmd.exe', ['/d', '/c', `for %I in ("${file}") do @echo %~snxI`], { encoding: 'utf8', windowsVerbatimArguments: true });
+  const name = (r.stdout ?? '').trim();
+  return name && name.toLowerCase() !== path.basename(file).toLowerCase() ? name : null;
+}
+
 // ---- Checks ----
 
 const results = [];
@@ -266,6 +274,8 @@ async function main_() {
   await check('What is not permitted is refused, and the refusal is logged', async () => {
     const paths = ['notes/.env', 'notes/server.pem', 'notes/escape/private.txt', 'notes/../outside/private.txt', 'notes/..\\outside\\private.txt', path.join(tmp, 'outside', 'private.txt')];
     if (isWindows) paths.push('notes/.env::$DATA', 'notes/plan.md:stream', 'notes/.ENV', 'notes/.env.', 'notes/.env ', 'notes/server.pem.', 'notes/server.pem ');
+    const short = shortName(path.join(shared, '.env'));
+    if (short) paths.push(`notes/${short}`);
     for (const p of paths) {
       await refused(box1, 'read_file', { path: p }, p);
       const since = ev.mark();
@@ -279,13 +289,13 @@ async function main_() {
     await refused(box1, 'hand_over', { title: 'x', note: 'x', to: ['devbox-3'], texts: [{ name: 'x.md', text: 'x' }] }, 'devbox-3');
     await refused(box1, 'hand_over', { title: 'x', note: 'x', to: ['all'], texts: [{ name: '.env', text: 'x' }] }, 'all');
     assert.ok(!(await iso.call('search_findings', { query: value.finding })).includes(value.finding), 'the isolated machine found a broadcast');
-    // Input the MCP library rejects never reaches a tool. The hub logs it just after it replies.
+    // Input the MCP library rejects never reaches a tool. It must still be logged.
     const since = ev.mark();
     await box1.try('read_file', { path: 7 }).catch(() => {});
-    for (let i = 0; i < 20 && !ev.log(since).length; i++) await sleep(100);
     logged(since, box1, 'read_file', false);
     const n = ev.log().filter((r) => !r.ok).length;
-    return `${n} refusals in the access log`;
+    const shortNote = !isWindows ? '' : short ? `, including the short name ${short}` : '. Short names are off on this drive, so they were not tested';
+    return `${n} refusals in the access log${shortNote}`;
   });
 
   await check('Unknown tokens, web pages and revoked machines are turned away', async () => {
