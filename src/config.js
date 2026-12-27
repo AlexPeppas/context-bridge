@@ -60,7 +60,7 @@ export function addShare(home, name, target, machines) {
   const config = loadConfig(home);
   if (!machines?.length) throw new Error('Say which machines may read it: --machines devbox-1,devbox-2');
   for (const m of machines) if (!config.machines[m]) throw new Error(`No machine named ${m}.`);
-  config.shares[name] = { path: fs.realpathSync(path.resolve(target)), machines };
+  config.shares[name] = { path: fs.realpathSync.native(path.resolve(target)), machines };
   saveConfig(home, config);
 }
 

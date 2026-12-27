@@ -10,19 +10,29 @@ const SECRET = [
 const MAX_TEXT = 100_000;
 export const isSecret = (rel) => rel.split(/[\\/]/).some((part) => SECRET.some((re) => re.test(part)));
 
+const onWindows = process.platform === 'win32';
+// The native version returns the name stored on disk, so a short name like SERVER~1.PEM cannot hide a secret file.
+const realpath = fs.realpathSync.native;
+
+/** Path parts that could reach something other than the name they show. */
+export function isUnsafePart(part, windows = onWindows) {
+  if (part === '..' || part.includes('\0')) return true;
+  // Windows: ":" reaches alternate data streams or drives, and trailing dots and spaces are dropped on open.
+  return windows && (part.includes(':') || /[. ]$/.test(part));
+}
+
 /** Resolves "share/sub/file" for a machine, or throws. The same error covers "missing" and "not allowed". */
 export function resolveShared(config, machine, ref) {
   const denied = () => new Error(`"${ref}" does not exist or is not shared with ${machine}. Use list_files to see what is.`);
   const [name, ...rest] = String(ref).replaceAll('\\', '/').split('/').filter(Boolean);
   const share = Object.hasOwn(config.shares, name ?? '') ? config.shares[name] : null;
   if (!share || !(machine === config.main || share.machines.includes(machine))) throw denied();
-  // ":" would reach alternate data streams or another drive on Windows.
-  if (rest.some((p) => p === '..' || p.includes('\0') || (process.platform === 'win32' && p.includes(':')))) throw denied();
+  if (rest.some((p) => isUnsafePart(p))) throw denied();
 
   let real, root;
   try {
-    root = fs.realpathSync(share.path);
-    real = fs.realpathSync(path.join(root, ...rest));
+    root = realpath(share.path);
+    real = realpath(path.join(root, ...rest));
   } catch {
     throw denied();
   }

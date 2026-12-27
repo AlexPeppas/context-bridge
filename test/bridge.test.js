@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import * as cfg from '../src/config.js';
+import { isUnsafePart } from '../src/files.js';
 import { startHub } from '../src/hub.js';
 import { openStore } from '../src/store.js';
 
@@ -242,4 +243,19 @@ test('the log records every tool call, allowed or not, in a form a test can read
   assert.match(reader.readLog({ limit: 1 })[0].detail, new RegExp(`^items .*\\b${handover}\\b`));
   reader.close();
   assert.ok(rows.every((r) => r.allowed === (r.error === null) && Date.parse(r.at)));
+});
+
+test('Windows spellings that open another file are refused', () => {
+  for (const p of ['.env.', '.env ', 'server.pem.', 'server.pem. .', 'plan.md:stream', '..', '.']) assert.ok(isUnsafePart(p, true), p);
+  for (const p of ['plan.md', '.gitignore', 'my notes', 'v1.2']) assert.equal(isUnsafePart(p, true), false, p);
+});
+
+test('a rejected call is in the log before its reply arrives', async () => {
+  const store = openStore(home);
+  for (let i = 0; i < 20; i++) {
+    const last = store.readLog({ limit: 1 })[0].id;
+    await call('box1', 'read_file', { path: 7 }).catch(() => {});
+    assert.equal(store.readLog({ after: last })[0]?.allowed, false);
+  }
+  store.close();
 });

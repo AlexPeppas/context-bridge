@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import fs from 'node:fs';
 import { z } from 'zod';
+import pkg from '../package.json' with { type: 'json' };
 import { listFiles, readLines, readText, resolveShared } from './files.js';
 
 const INSTRUCTIONS = `This is the person's context bridge: shared findings, messages and permitted files across their main PC and devboxes.
@@ -50,7 +51,7 @@ function recipients(config, targets) {
 
 export function buildServer({ config, store, machine, client, logged = new Set(), onPending = () => {} }) {
   const isolated = !!config.machines[machine].isolated;
-  const server = new McpServer({ name: 'context-bridge', version: '0.1.0' }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: 'context-bridge', version: pkg.version }, { instructions: INSTRUCTIONS });
 
   // Every call is logged, including refused ones. `detail` says what was touched, never file contents.
   const tool = (name, description, inputSchema, detail, fn, readOnlyHint = false) =>

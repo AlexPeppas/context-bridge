@@ -88,13 +88,17 @@ export async function startHub(home, { port, onPending = () => {} } = {}) {
         res.on('close', () => { transport.close(); mcp.close(); });
         await mcp.connect(transport);
         // Calls the MCP library rejects (bad input, unknown tool) never reach a tool, so record them here.
-        res.on('finish', () => {
+        // Replies are sent whole, so by the first header every accepted call has been logged.
+        const writeHead = res.writeHead;
+        res.writeHead = function (...args) {
+          res.writeHead = writeHead;
           for (const call of [body].flat()) {
             if (call?.method !== 'tools/call' || logged.has(call.id)) continue;
             store.log({ machine, agent: String(call.params?.arguments?.agent ?? 'default').slice(0, 60), action: String(call.params?.name).slice(0, 60),
               error: 'Rejected before running: unknown tool or invalid input', client });
           }
-        });
+          return writeHead.apply(this, args);
+        };
         return await transport.handleRequest(req, res, body);
       }
       if (url.pathname === '/files' && req.method === 'GET') {

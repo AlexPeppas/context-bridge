@@ -43,6 +43,8 @@ devtunnel host context-bridge
 
 Do not add `--allow-anonymous`. Dev tunnels expire after at most 30 days, so you may need to create it again.
 
+To check the bridge on this PC first, run `node tests\smoke\smoke.mjs`. It takes a few seconds, uses a temporary bridge of its own, and ends with `ALL PASSED`. See `tests\smoke\README.md`.
+
 ## Set up each devbox
 
 Needs the `devtunnel` CLI, plus Claude Code or Copilot CLI. Node is not needed for the bridge.
@@ -154,4 +156,4 @@ For scripted tests: set `CONTEXT_BRIDGE_HOME` to an empty folder and use `init -
 
 ## Develop
 
-`npm install`, `npm test`, `npm run build` (writes `dist/bridge.mjs`).
+`npm install`, `npm test`, `npm run build` (writes `dist/bridge.mjs`). Before publishing a build, run `node tests/smoke/smoke.mjs --bridge dist/bridge.mjs`.
