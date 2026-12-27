@@ -26,6 +26,18 @@ jobs:
       - name: Built files are up to date
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: npm run build && git diff --exit-code
+      - name: Every script parses in Windows PowerShell 5.1
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: powershell
+        run: |
+          $bad = 0
+          foreach ($f in Get-ChildItem -Recurse -Filter *.ps1 | Where-Object { $_.FullName -notmatch 'node_modules' }) {
+            $errors = $null
+            [Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors) | Out-Null
+            Write-Host "$($f.Name): $($errors.Count) errors"
+            $errors | ForEach-Object { Write-Host "  line $($_.Extent.StartLineNumber): $($_.Message)"; $bad++ }
+          }
+          exit $bad
       - name: The real devtunnel command behaves as install.ps1 expects when signed out
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: powershell

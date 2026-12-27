@@ -71,7 +71,10 @@ if ($code -eq '200') { Write-Host "Hub reached. $name is ready." }
 else { Write-Warning "Saved, but the hub did not answer (got $code). Check that the hub and the tunnel are running." }
 `;
 
-/** Contains the machine's token, so it is meant to be run once and deleted. */
+/**
+ * Contains the machine's token, so it is meant to be run once and deleted.
+ * tests/integration/box-template.ps1 finds and replaces the "$token = '...'" and "$port = ..." lines.
+ */
 export const setupScript = ({ name, token, port }) =>
   `# Context bridge setup for ${name}. Contains a secret token: delete this file after running it.
 $ErrorActionPreference = 'Stop'

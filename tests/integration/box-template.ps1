@@ -3,9 +3,10 @@
 #   powershell -ExecutionPolicy Bypass -File .\itest-<box>.ps1
 #
 # It connects this box to the test hub, exchanges made-up data with the other boxes, and has
-# the agent on this box use the bridge. Afterwards it puts this box back as it was (-Keep skips that).
+# the agent on this box use the bridge. Afterwards it puts this box back as it was, including a
+# normal bridge that was already installed (-Keep skips that).
 # The verdict appears on the main PC. The tokens below work only on the test hub.
-param([switch]$Keep, [switch]$ReplaceBridge)
+param([switch]$Keep)
 
 $Config = @'
 __CONFIG__
@@ -137,46 +138,82 @@ function Get-PortOwner {
 
 # ---- connecting and putting things back -------------------------------------
 
-function Get-ClaudeSettings {
-  $dir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
-  return Join-Path $dir 'settings.json'
+# Files the bridge setup changes. Each is saved before the test and put back afterwards.
+function Get-TouchedFiles {
+  $claude = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
+  $codex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+  return @((Join-Path $claude 'settings.json'), (Join-Path $claude 'settings.json.before-context-bridge'), (Join-Path $codex 'config.toml'))
+}
+function Get-ShaOrNone([string]$file) { if (Test-Path -LiteralPath $file) { return Get-Sha $file } else { return '' } }
+
+# Runs the bridge's own setup script in a separate PowerShell. Returns its output.
+function Invoke-BridgeSetup([string]$text) {
+  $file = Join-Path $Work 'bridge-setup.ps1'
+  [IO.File]::WriteAllText($file, $text, $Utf8)
+  $shell = (Get-Process -Id $PID).Path
+  $out = Invoke-Program { & $shell -NoProfile -ExecutionPolicy Bypass -File $file }
+  $exit = $LASTEXITCODE
+  Remove-Item -LiteralPath $file
+  if ($exit) { throw "The bridge setup script failed: $out" }
+  return $out
 }
 
 function Connect-Box {
-  $settings = Get-ClaudeSettings
-  $state = @{ hadSettings = (Test-Path -LiteralPath $settings); after = '' }
   New-Item -ItemType Directory -Force $BridgeDir | Out-Null
-  if ($state.hadSettings) { Copy-Item -LiteralPath $settings (Join-Path $BridgeDir 'itest-settings.json') -Force }
+  $curlFile = Join-Path $BridgeDir 'curl.txt'
+  $state = @{ installed = (Test-Path -LiteralPath $curlFile); before = @(); after = @() }
+  if ($state.installed) { Copy-Item -LiteralPath $curlFile (Join-Path $BridgeDir 'itest-saved-curl.txt') -Force }
+  $files = @(Get-TouchedFiles)
+  for ($i = 0; $i -lt $files.Count; $i++) {
+    $state.before += Get-ShaOrNone $files[$i]
+    if ($state.before[$i]) { Copy-Item -LiteralPath $files[$i] (Join-Path $BridgeDir "itest-saved-$i") -Force }
+  }
   [IO.File]::WriteAllText($Marker, ($state | ConvertTo-Json), $Utf8)
-
-  # The bridge's own setup script, run exactly as it would be for real use.
-  $file = Join-Path $Work 'bridge-setup.ps1'
-  [IO.File]::WriteAllText($file, $BridgeSetup, $Utf8)
-  $shell = (Get-Process -Id $PID).Path
-  $text = Invoke-Program { & $shell -NoProfile -ExecutionPolicy Bypass -File $file }
-  $exit = $LASTEXITCODE
-  Remove-Item -LiteralPath $file
-  if (Test-Path -LiteralPath $settings) { $state.after = Get-Sha $settings }
-  [IO.File]::WriteAllText($Marker, ($state | ConvertTo-Json), $Utf8)
-  if ($exit) { throw "The bridge setup script failed: $text" }
+  try { $text = Invoke-BridgeSetup $BridgeSetup }
+  finally {
+    foreach ($f in $files) { $state.after += Get-ShaOrNone $f }
+    [IO.File]::WriteAllText($Marker, ($state | ConvertTo-Json), $Utf8)
+  }
   if ($text -notmatch 'Hub reached') { throw "The bridge setup script did not reach the hub: $text" }
 }
 
 function Disconnect-Box {
   if (-not (Test-Path -LiteralPath $Marker)) { return }
   $state = [IO.File]::ReadAllText($Marker) | ConvertFrom-Json
-  if (Get-Command claude -ErrorAction SilentlyContinue) { Invoke-Program { claude mcp remove --scope user context-bridge } | Out-Null }
-  if (Get-Command copilot -ErrorAction SilentlyContinue) { Invoke-Program { copilot mcp remove context-bridge } | Out-Null }
-  $settings = Get-ClaudeSettings
-  $saved = Join-Path $BridgeDir 'itest-settings.json'
-  if ($state.after -and (Test-Path -LiteralPath $settings)) {
-    if ((Get-Sha $settings) -ne $state.after) {
-      Write-Warning "$settings changed during the test, so it was left alone. Remove the hooks that mention .context-bridge/curl.txt."
-    }
-    elseif ($state.hadSettings) { Copy-Item -LiteralPath $saved $settings -Force }
-    else { Remove-Item -LiteralPath $settings }
+  $files = @(Get-TouchedFiles)
+  # A file that something else changed during the test is not overwritten.
+  $changed = @(for ($i = 0; $i -lt $files.Count; $i++) { @($state.after).Count -and (Get-ShaOrNone $files[$i]) -ne @($state.after)[$i] })
+  foreach ($h in 'claude', 'copilot', 'codex') {
+    if (-not (Get-Command $h -ErrorAction SilentlyContinue)) { continue }
+    if ($h -eq 'claude') { Invoke-Program { claude mcp remove --scope user context-bridge } | Out-Null }
+    else { Invoke-Program { & $h mcp remove context-bridge } | Out-Null }
   }
-  foreach ($f in $saved, $Marker, (Join-Path $BridgeDir 'curl.txt')) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+  $curlFile = Join-Path $BridgeDir 'curl.txt'
+  $savedCurl = Join-Path $BridgeDir 'itest-saved-curl.txt'
+  if ($state.installed) {
+    # Register the normal bridge again, with this box's own token.
+    try {
+      $token = [regex]::Match([IO.File]::ReadAllText($savedCurl), 'Bearer ([^"\s]+)').Groups[1].Value
+      $port = $Config.port
+      $devbox = Join-Path $BridgeDir 'devbox.json'
+      if (Test-Path -LiteralPath $devbox) { $port = ([IO.File]::ReadAllText($devbox) | ConvertFrom-Json).port }
+      $text = $BridgeSetup -replace "(?m)^\`$token = '.*'", "`$token = '$token'" -replace '(?m)^\$port = \d+', "`$port = $port"
+      Invoke-BridgeSetup $text | Out-Null
+      Say 'Connected this box to your normal bridge again.'
+    }
+    catch { Write-Warning "Your normal bridge was not fully reconnected: $($_.Exception.Message) Run install.ps1 devbox again; it needs no new invite." }
+    Copy-Item -LiteralPath $savedCurl $curlFile -Force
+  }
+  else { Remove-Item -LiteralPath $curlFile -Force -ErrorAction SilentlyContinue }
+  for ($i = 0; $i -lt $files.Count; $i++) {
+    $saved = Join-Path $BridgeDir "itest-saved-$i"
+    if ($changed[$i]) {
+      if (-not $state.installed) { Write-Warning "$($files[$i]) changed during the test, so it was not restored. Remove any hooks there that mention .context-bridge/curl.txt." }
+    }
+    elseif (@($state.before)[$i]) { Copy-Item -LiteralPath $saved $files[$i] -Force }
+    else { Remove-Item -LiteralPath $files[$i] -Force -ErrorAction SilentlyContinue }
+  }
+  Remove-Item -Path (Join-Path $BridgeDir 'itest-saved-*'), $Marker -Force -ErrorAction SilentlyContinue
 }
 
 # ---- the test ---------------------------------------------------------------
@@ -356,9 +393,6 @@ function Send-Report([string]$name, [string]$token) {
 # ---- main -------------------------------------------------------------------
 
 if (-not (Get-Command $Curl -ErrorAction SilentlyContinue)) { throw "$Curl was not found." }
-if ((Test-Path -LiteralPath (Join-Path $BridgeDir 'curl.txt')) -and -not (Test-Path -LiteralPath $Marker) -and -not $ReplaceBridge) {
-  throw 'This box is already connected to your normal bridge. Run again with -ReplaceBridge, and run the normal setup script again after the test.'
-}
 New-Item -ItemType Directory $Work | Out-Null
 try {
   Disconnect-Box   # left over from an interrupted run
@@ -368,8 +402,8 @@ try {
   while ($true) {
     $code = Invoke-Hub $Config.token (Join-Path $Work 'probe.txt') @('-d', '{}', "$Base/hook")
     if ($code -eq '200') { break }
-    if ($code -eq '401') { throw 'The hub does not know this token. Stop your normal hub, or copy the script for this box from the main PC again.' }
-    if (-not $told) { Say 'No answer yet. Start "node itest.mjs run" and "devtunnel host" on the main PC, and "devtunnel connect" here. Still trying...'; $told = $true }
+    if ($code -eq '401') { throw 'The hub does not know this token. Close your normal hub window on the main PC, or copy the script for this box from the main PC again.' }
+    if (-not $told) { Say 'No answer yet. Start "node itest.mjs run" on the main PC, and check that the tunnel runs on both machines. Still trying...'; $told = $true }
     Start-Sleep -Seconds 5
   }
   Say 'Hub reached through the tunnel.'
@@ -393,9 +427,9 @@ try {
     if ($Run.harness -ne 'none') { Test-Agent }
     Send-Report $Config.name $Config.token
   }
-  Say 'Finished. The verdict is on the main PC.'
 }
 finally {
-  if (-not $Keep) { Disconnect-Box }
+  if (-not $Keep) { Say 'Putting this box back as it was. Keep this window open...'; Disconnect-Box }
   Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
 }
+Say 'Finished. The verdict is on the main PC.'

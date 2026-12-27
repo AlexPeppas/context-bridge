@@ -32,7 +32,7 @@ const HELP = `Context bridge integration test. Run on the main PC.
                                  (otherwise the last box also plays that part)
         [--repo <url>]           scratch Git repository both boxes can push to
         [--bridge <path>]        bridge.mjs, if it is not found by itself
-        [--port 8787] [--force]  --force replaces an earlier setup
+        [--port <n>] [--force]   --force replaces an earlier setup
   run   [--timeout 60]           each time: starts the test hub, waits, writes the report
 
 Agents: claude, copilot, or none (skips the agent checks for that box).`;
@@ -69,6 +69,14 @@ function machine(file, ...args) {
   } catch { throw new Error(`This kit needs context bridge 0.3.1 or later. ${file} looks older.`); }
 }
 
+/** Port and tunnel of the normal bridge on this PC, if install.ps1 set one up. */
+function installed(file) {
+  const env = { ...process.env };
+  delete env.CONTEXT_BRIDGE_HOME;
+  const r = spawnSync(process.execPath, [file, 'status', '--json'], { env, encoding: 'utf8' });
+  try { return JSON.parse(r.stdout); } catch { return {}; }
+}
+
 function setup() {
   if (!values.boxes) throw new Error(HELP);
   const boxes = values.boxes.split(',').map((s) => {
@@ -87,7 +95,7 @@ function setup() {
     fs.rmSync(home, { recursive: true });
   }
   const file = findBridge();
-  const port = Number(values.port ?? 8787);
+  const port = Number(values.port ?? installed(file).port ?? 8787);
   const isolated = { name: values.isolated ?? 'isolated-probe', host: values.isolated ?? boxes.at(-1).name };
 
   fs.mkdirSync(hubHome, { recursive: true, mode: 0o700 });
@@ -127,7 +135,7 @@ async function run() {
   const { boxes, isolated, repo, port, mainToken } = state;
   const minutes = Number(values.timeout ?? 60);
   await new Promise((resolve, reject) => {
-    const probe = net.createServer().once('error', () => reject(new Error(`Port ${port} is in use. Stop your normal hub while the test runs.`)));
+    const probe = net.createServer().once('error', () => reject(new Error(`Port ${port} is in use. Close your normal hub window while the test runs, and leave the tunnel open. Afterwards, start.ps1 brings the hub back.`)));
     probe.listen(port, '127.0.0.1', () => probe.close(resolve));
   });
 
@@ -194,10 +202,11 @@ async function run() {
     // Must be refused: an isolated box receives only replies.
     await call('send_message', { to: isolated.name, text: `itest ${id} unsolicited main-pc`, agent });
 
+    const tunnel = installed(state.bridge).tunnel ?? '<tunnel>';
     console.log(`Run ${id}: the test hub is up on 127.0.0.1:${port}.
-1. In another window: devtunnel host <your tunnel>
-2. On each devbox: devtunnel connect <your tunnel>, then in a second window:
-   powershell -ExecutionPolicy Bypass -File .\\itest-<box>.ps1
+1. The tunnel must be running here (devtunnel host ${tunnel}) and on each devbox (devtunnel connect ${tunnel}).
+   Machines set up with install.ps1 already have it; start.ps1 starts it on a devbox.
+2. On each devbox: powershell -ExecutionPolicy Bypass -File .\\itest-<box>.ps1
 Waiting for ${[...new Set([...boxes.map((b) => b.name), isolated.host])].join(', ')} (up to ${minutes} min; Ctrl+C stops early and still writes a report).\n`);
 
     const items = (kind) => db.prepare('SELECT * FROM items WHERE title LIKE ? ORDER BY id').all(`itest ${id} ${kind} %`);
@@ -265,6 +274,7 @@ function writeReport({ checks, id, runDir, state, log }) {
   fs.writeFileSync(path.join(runDir, 'report.md'), md);
   fs.writeFileSync(path.join(runDir, 'report.json'), JSON.stringify({ id, verdict, simulated: !!values.simulated, checks, log }, null, 2));
   console.log(`\n${head}\nReport: ${path.join(runDir, 'report.md')}`);
+  if (installed(state.bridge).port) console.log('To go back to your normal bridge, run start.ps1.');
   return fail ? 1 : skip ? 2 : 0;
 }
 
