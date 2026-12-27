@@ -39438,7 +39438,7 @@ import fs4 from "node:fs";
 // package.json
 var package_default = {
   name: "context-bridge",
-  version: "0.4.0",
+  version: "0.4.1",
   repository: "https://github.com/AlexPeppas/context-bridge",
   private: true,
   type: "module",
@@ -39887,6 +39887,7 @@ async function startHub(home2, { port, onPending = () => {
       else res.destroy();
     }
   });
+  server.keepAliveTimeout = 12e4;
   await new Promise((resolve, reject) => server.once("error", reject).listen(listenPort, "127.0.0.1", resolve));
   return {
     port: server.address().port,

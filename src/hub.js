@@ -154,6 +154,9 @@ export async function startHub(home, { port, onPending = () => {} } = {}) {
     }
   });
 
+  // Node closes idle connections after 5 seconds. Through a tunnel a client can reuse one just as it closes,
+  // which fails the call, so keep them well past the pause between two tool calls.
+  server.keepAliveTimeout = 120_000;
   await new Promise((resolve, reject) => server.once('error', reject).listen(listenPort, '127.0.0.1', resolve));
   return {
     port: server.address().port,

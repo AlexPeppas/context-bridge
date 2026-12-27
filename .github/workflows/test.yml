@@ -13,19 +13,21 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm ci
       - run: npm test
       - run: node tests/smoke/smoke.mjs
+        if: ${{ !cancelled() }}
       - run: npm run test:install
+        if: ${{ !cancelled() }}
       - name: Built files are up to date
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: npm run build && git diff --exit-code
       - name: The real devtunnel command behaves as install.ps1 expects when signed out
-        if: runner.os == 'Windows'
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: powershell
         run: |
           Invoke-WebRequest -UseBasicParsing https://aka.ms/TunnelsCliDownload/win-x64 -OutFile "$env:RUNNER_TEMP\devtunnel.exe"
