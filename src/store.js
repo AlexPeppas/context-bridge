@@ -1,19 +1,30 @@
 // Findings, messages, annotations and the access log, in one SQLite file on the main PC.
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { isSecret } from './files.js';
 
 const DAY = 86_400_000;
+const INDEXED_TEXT = 200_000; // bytes of each document that search covers
+
+/** Keeps a document name safe to use as a file name and inside a quoted shell argument. */
+export function documentName(raw) {
+  const name = String(raw).split(/[\\/]/).pop().replace(/[^\p{L}\p{N} ._()+-]/gu, '_').slice(-150).replace(/^[-\s]+|[.\s]+$/g, '');
+  if (!name) throw new Error('The document needs a file name.');
+  if (isSecret(name)) throw new Error(`${name} looks like a secret, so it was not accepted.`);
+  return name;
+}
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'finding';
 
 export function openStore(home) {
-  fs.mkdirSync(path.join(home, 'findings'), { recursive: true, mode: 0o700 });
+  for (const dir of ['findings', 'documents']) fs.mkdirSync(path.join(home, dir), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path.join(home, 'bridge.db'));
   db.exec(`
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS items (
       id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
-      kind TEXT NOT NULL,              -- finding | message | private_question
+      kind TEXT NOT NULL,              -- finding | handover | message | private_question
       from_machine TEXT NOT NULL, from_agent TEXT NOT NULL,
       title TEXT NOT NULL, body TEXT NOT NULL, evidence TEXT, confidence TEXT, tags TEXT,
       reply_to INTEGER REFERENCES items(id));
@@ -25,11 +36,27 @@ export function openStore(home) {
       machine TEXT, agent TEXT, note TEXT);
     CREATE INDEX IF NOT EXISTS by_target ON annotations(target);
     CREATE TABLE IF NOT EXISTS log (at INTEGER, machine TEXT, action TEXT, detail TEXT, ok INTEGER);
+    -- item is NULL between uploading a document and handing it over.
+    CREATE TABLE IF NOT EXISTS documents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, item INTEGER REFERENCES items(id),
+      machine TEXT NOT NULL, name TEXT NOT NULL, bytes INTEGER NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS by_item ON documents(item);
     CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title, body, evidence, tags);
   `);
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   const run = (sql, ...a) => db.prepare(sql).run(...a);
+  // Added after the first version.
+  if (!all('PRAGMA table_info(items)').some((c) => c.name === 'git')) db.exec('ALTER TABLE items ADD COLUMN git TEXT');
+  const documentPath = (id) => path.join(home, 'documents', String(id));
+  const documentText = (id) => {
+    const fd = fs.openSync(documentPath(id), 'r');
+    try {
+      const buf = Buffer.alloc(INDEXED_TEXT);
+      const text = buf.subarray(0, fs.readSync(fd, buf, 0, INDEXED_TEXT, 0));
+      return text.includes(0) ? '' : text.toString('utf8');
+    } finally { fs.closeSync(fd); }
+  };
   const tx = (fn) => {
     db.exec('BEGIN IMMEDIATE');
     try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
@@ -54,23 +81,28 @@ export function openStore(home) {
         { id, machine, agent: null, isolated: isolated ? 1 : 0 });
     },
 
-    add({ kind, machine, agent, title, body, evidence, confidence, tags = [], replyTo, to }) {
+    add({ kind, machine, agent, title, body, evidence, confidence, tags = [], replyTo, to, git, documents = [] }) {
       const at = Date.now();
       const id = tx(() => {
         const { lastInsertRowid } = run(
-          `INSERT INTO items (at,kind,from_machine,from_agent,title,body,evidence,confidence,tags,reply_to)
-           VALUES (?,?,?,?,?,?,?,?,?,?)`,
-          at, kind, machine, agent, title, body, evidence ?? null, confidence ?? null, tags.join(', '), replyTo ?? null);
+          `INSERT INTO items (at,kind,from_machine,from_agent,title,body,evidence,confidence,tags,reply_to,git)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+          at, kind, machine, agent, title, body, evidence ?? null, confidence ?? null, tags.join(', '), replyTo ?? null, git ?? null);
         for (const r of to) run('INSERT OR IGNORE INTO recipients VALUES (?,?,?)', lastInsertRowid, r.machine, r.agent);
-        if (kind === 'finding') {
+        for (const doc of documents) {
+          const { changes } = run('UPDATE documents SET item = ? WHERE id = ? AND machine = ? AND item IS NULL', lastInsertRowid, doc, machine);
+          if (!changes) throw new Error(`No uploaded document ${doc} from ${machine} is waiting to be handed over.`);
+        }
+        if (kind === 'finding' || kind === 'handover') {
+          const docs = documents.map((d) => `${get('SELECT name FROM documents WHERE id = ?', d).name}\n${documentText(d)}`);
           run('INSERT INTO search (rowid,title,body,evidence,tags) VALUES (?,?,?,?,?)',
-            lastInsertRowid, title, body, evidence ?? '', tags.join(' '));
+            lastInsertRowid, title, body, [evidence, git, ...docs].filter(Boolean).join('\n'), tags.join(' '));
         }
         return Number(lastInsertRowid);
       });
-      if (kind === 'finding') {
+      if (kind === 'finding' || kind === 'handover') {
         // Plain Markdown copy, so grep, QMD or Git can use findings without the hub.
-        const meta = { id, date: new Date(at).toISOString(), from: `${machine}/${agent}`, confidence, tags };
+        const meta = { id, date: new Date(at).toISOString(), from: `${machine}/${agent}`, confidence, tags, git, documents: documents.length ? documents : undefined };
         const head = Object.entries(meta).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
         fs.writeFileSync(path.join(home, 'findings', `${String(id).padStart(5, '0')}-${slug(title)}.md`),
           `---\n${head.join('\n')}\n---\n\n# ${title}\n\n${body}\n${evidence ? `\n## Evidence\n\n${evidence}\n` : ''}`);
@@ -84,7 +116,7 @@ export function openStore(home) {
             AND NOT (i.from_machine = :machine AND i.from_agent = :agent) AND i.at > :since
             AND (:includeRead = 1 OR NOT EXISTS
               (SELECT 1 FROM reads d WHERE d.item = i.id AND d.machine = :machine AND d.agent = :agent))
-          ORDER BY i.id ${includeRead ? 'DESC' : 'ASC'} LIMIT :limit`,
+          ORDER BY i.id DESC LIMIT :limit`,
         { machine, agent, isolated: isolated ? 1 : 0, since: Date.now() - 14 * DAY, includeRead: includeRead ? 1 : 0, limit: limit + 1 });
         const more = rows.length > limit;
         const page = rows.slice(0, limit);
@@ -110,7 +142,7 @@ export function openStore(home) {
     search({ query, machine, isolated, limit = 10 }) {
       const scope = { machine, agent: null, isolated: isolated ? 1 : 0, limit };
       const from = `FROM items i ${query ? 'JOIN search s ON s.rowid = i.id' : ''}
-        WHERE i.kind = 'finding' AND (i.from_machine = :machine OR (${VISIBLE}))`;
+        WHERE i.kind IN ('finding', 'handover') AND (i.from_machine = :machine OR (${VISIBLE}))`;
       if (!query) return all(`SELECT i.* ${from} ORDER BY i.id DESC LIMIT :limit`, scope);
       // Quote each word so punctuation in a query is never read as search syntax.
       const words = query.match(/[\p{L}\p{N}_]+/gu) ?? [];
@@ -118,6 +150,28 @@ export function openStore(home) {
       return all(`SELECT i.* ${from} AND search MATCH :match ORDER BY bm25(search) LIMIT :limit`,
         { ...scope, match: words.map((w) => `"${w}"*`).join(' OR ') });
     },
+
+    /** Registers a file already on disk (it is moved in) and returns its id. */
+    addDocument({ machine, name, file }) {
+      for (const old of all('SELECT id FROM documents WHERE item IS NULL AND at < ?', Date.now() - DAY)) {
+        run('DELETE FROM documents WHERE id = ?', old.id);
+        fs.rmSync(documentPath(old.id), { force: true });
+      }
+      return tx(() => {
+        const id = Number(run('INSERT INTO documents (machine,name,bytes,at) VALUES (?,?,?,?)',
+          machine, documentName(name), fs.statSync(file).size, Date.now()).lastInsertRowid);
+        fs.renameSync(file, documentPath(id));
+        return id;
+      });
+    },
+    documents: (item) => all('SELECT * FROM documents WHERE item = ? ORDER BY id', item),
+    /** The document if this machine may see its handover, otherwise null. */
+    document(id, machine, isolated) {
+      const doc = get('SELECT * FROM documents WHERE id = ?', id);
+      if (!doc || !(doc.item ? this.canSee(doc.item, machine, isolated) : doc.machine === machine)) return null;
+      return { ...doc, file: documentPath(doc.id) };
+    },
+    tempFile: () => path.join(home, 'documents', `upload-${randomUUID()}.tmp`),
 
     annotate: ({ target, line, machine, agent, note }) => Number(
       run('INSERT INTO annotations (at,target,line,machine,agent,note) VALUES (?,?,?,?,?,?)',

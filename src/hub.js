@@ -1,12 +1,15 @@
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import fs from 'node:fs';
 import http from 'node:http';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { authenticate, loadConfig } from './config.js';
 import { resolveShared } from './files.js';
-import { openStore } from './store.js';
+import { documentName, openStore } from './store.js';
 import { buildServer } from './tools.js';
 
 const MAX_BODY = 8_000_000;
+export const MAX_DOCUMENT = 100_000_000;
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
 async function readBody(req) {
@@ -18,6 +21,25 @@ async function readBody(req) {
     chunks.push(c);
   }
   return Buffer.concat(chunks).toString('utf8');
+}
+
+/** Streams an upload to disk and returns its document id. */
+async function receiveDocument(req, store, machine, name) {
+  documentName(name); // refuse a bad name before taking the bytes
+  const file = store.tempFile();
+  let size = 0;
+  const limit = new Transform({
+    transform(chunk, _enc, done) {
+      size += chunk.length;
+      done(size > MAX_DOCUMENT ? Object.assign(new Error('Documents can be up to 100 MB.'), { status: 413 }) : null, chunk);
+    },
+  });
+  try {
+    await pipeline(req, limit, fs.createWriteStream(file, { mode: 0o600 }));
+    return store.addDocument({ machine, name, file });
+  } finally {
+    fs.rmSync(file, { force: true });
+  }
 }
 
 /** Text for a Claude Code hook: tells the running session that something new is waiting. */
@@ -72,6 +94,26 @@ export async function startHub(home, { port } = {}) {
           store.log(machine, 'download', ref, false);
           return send(404, e.message);
         }
+      }
+      const docPath = /^\/documents\/([^/]+)$/.exec(url.pathname)?.[1];
+      if (docPath && req.method === 'PUT') {
+        let name = docPath;
+        try {
+          name = decodeURIComponent(docPath);
+          const id = await receiveDocument(req, store, machine, name);
+          store.log(machine, 'upload', name, true);
+          return send(201, `Uploaded as document ${id}. Pass it to hand_over in "uploads".\n`);
+        } catch (e) {
+          store.log(machine, 'upload', name, false);
+          return send(e.status ?? 400, `${e.message}\n`);
+        }
+      }
+      if (docPath && req.method === 'GET') {
+        const doc = /^\d+$/.test(docPath) ? store.document(Number(docPath), machine, isolated) : null;
+        store.log(machine, 'download', `document ${docPath}${doc ? ` ${doc.name}` : ''}`, !!doc);
+        if (!doc) return send(404, 'No such document');
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': doc.bytes });
+        return fs.createReadStream(doc.file).on('error', () => res.destroy()).pipe(res);
       }
       if (url.pathname === '/hook' && req.method === 'POST') {
         let input;

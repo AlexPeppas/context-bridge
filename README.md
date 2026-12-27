@@ -1,6 +1,8 @@
 # Context bridge (P0 prototype)
 
-One hub on your main PC. Agents on your devboxes, in Claude Code, Copilot CLI or any harness that supports HTTP MCP servers, use it to read permitted files, annotate them, and broadcast findings to each other and to the main PC.
+One hub on your main PC. Agents on your devboxes, in Claude Code, Copilot CLI or any harness that supports HTTP MCP servers, use it to read permitted files, hand documents to each other, and broadcast findings.
+
+It does not replace Git. Code and experiment results travel as pushed branches; the bridge carries the documents around them and can point to a branch.
 
 ```
 main PC:  hub on 127.0.0.1:8787  <-- devtunnel host
@@ -66,6 +68,12 @@ The script adds the MCP server to Claude Code and Copilot CLI for your user. For
 
 `node bridge.mjs log` on the main PC shows every read, note and message, including refused ones.
 
+To hand something over, on devbox-1: "Push this branch, then hand over plan.docx and a short handover note to devbox-2, pointing at the branch." On devbox-2: "Pick up the handover from devbox-1 and save its documents here."
+
+## Update from an earlier version
+
+Stop the hub, replace this folder with the new one, and start the hub again. Your machines, shares and findings are kept, and the devboxes need no changes. Restart open agent sessions so they see new tools.
+
 ## What agents can do
 
 | Tool | Does |
@@ -73,7 +81,8 @@ The script adds the MCP server to Claude Code and Copilot CLI for your user. For
 | `list_files`, `read_file` | Read files you shared with that machine. Office files and PDFs are downloaded instead. |
 | `annotate` | Attach a note to a file or finding. The file is never changed. |
 | `publish_finding` | Broadcast to every machine, or to named ones. |
-| `search_findings` | Search what any machine published to this one. |
+| `search_findings` | Search findings and handovers sent to this machine, including the text of text documents. |
+| `hand_over` | Send documents of any type, a note, or a pointer to a pushed Git branch to one machine or all of them. The receiver reads or saves them. |
 | `send_message`, `check_inbox` | Talk to one machine, one agent, or all. |
 | `ask_private` | Ask about files that are not shared. The question waits on the main PC, where an agent is told to get your yes before replying. |
 
@@ -88,7 +97,9 @@ Findings are also saved as Markdown in `~\.context-bridge\findings`.
 - Tokens are stored in plain text in each machine's harness config. `remove-machine` revokes one immediately.
 - If the main PC sleeps or the hub stops, nothing is queued on the devboxes.
 - Only Claude Code sessions get new-item notices. Other harnesses see new items when they call `check_inbox`.
-- Files on a devbox cannot be read from elsewhere. The agent there has to publish what matters.
+- Files on a devbox cannot be read from elsewhere. The agent there has to hand them over.
+- A handed-over document is a copy, up to 100 MB. Later edits need a new handover. Copies stay in `~\.context-bridge\documents` on the main PC until you delete them.
+- The hub does not check that a branch in a handover was really pushed.
 - Cloud sessions (Claude project cloud threads, Copilot cloud agent) cannot reach the hub. Sessions running on the PC or a devbox can.
 
 ## Develop

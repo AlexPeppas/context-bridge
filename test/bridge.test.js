@@ -150,3 +150,54 @@ test('20 parallel publishers lose nothing', async () => {
   await Promise.all(Array.from({ length: 20 }, (_, i) => call(i % 2 ? 'box1' : 'box2', 'publish_finding', { title: `parallel ${i}`, body: 'b' })));
   assert.equal((await call('main', 'search_findings', { query: 'parallel', limit: 50 })).text.match(/finding: parallel/g).length, 20);
 });
+
+const upload = (who, name, data) => fetch(`${base}/documents/${encodeURIComponent(name)}`,
+  { method: 'PUT', headers: { Authorization: `Bearer ${tokens[who]}` }, body: data });
+const number = (text) => Number(text.match(/\d+/)[0]);
+
+test('a handover carries documents and a branch to one machine only', async () => {
+  const bytes = Buffer.from([80, 75, 3, 4, 0, 255, 10, 13]);
+  const doc = number(await (await upload('box1', 'Résumé of run (1).docx', bytes)).text());
+  assert.equal((await get(`/documents/${doc}`, tokens.box2)).status, 404, 'not visible before it is handed over');
+  assert.ok((await call('box2', 'hand_over', { title: 'steal', note: 'n', to: ['all'], uploads: [doc] })).error);
+  const sent = await call('box1', 'hand_over', {
+    title: 'Treatment B handover', note: 'Continue from step 3.', to: ['devbox-2'], uploads: [doc],
+    texts: [{ name: 'handover.md', text: '# State\nwalrus threshold is 7' }],
+    git: { repo: 'https://example.com/org/repo', branch: 'exp/treatment-b', commit: 'abc1234' },
+  });
+  assert.equal(sent.error, false, sent.text);
+
+  const inbox = (await call('box2', 'check_inbox', { agent: 'h' })).text;
+  assert.match(inbox, /branch exp\/treatment-b at abc1234/);
+  assert.match(inbox, /Résumé of run \(1\)\.docx/);
+  assert.deepEqual(Buffer.from(await (await get(`/documents/${doc}`, tokens.box2)).arrayBuffer()), bytes);
+  assert.match((await call('box2', 'read_file', { path: `document:${doc}` })).text, /not plain text/);
+  assert.match((await call('box2', 'read_file', { path: `document:${doc + 1}` })).text, /walrus threshold is 7/);
+  assert.match((await call('box2', 'search_findings', { query: 'walrus' })).text, /Treatment B handover/);
+
+  for (const who of ['main', 'iso']) {
+    assert.equal((await get(`/documents/${doc}`, tokens[who])).status, 404);
+    assert.ok((await call(who, 'read_file', { path: `document:${doc + 1}` })).error);
+    assert.match((await call(who, 'search_findings', { query: 'walrus' })).text, /No matching/);
+  }
+  assert.ok((await call('box1', 'hand_over', { title: 't', note: 'n', to: ['all'], uploads: [doc] })).error, 'a document is handed over once');
+});
+
+test('handovers to everyone, and ones that must be refused', async () => {
+  await call('box1', 'hand_over', { title: 'ibex plan', note: 'n', to: ['all'], texts: [{ name: 'plan.md', text: 'x' }] });
+  for (const who of ['box2', 'main']) assert.match((await call(who, 'search_findings', { query: 'ibex' })).text, /plan\.md/);
+  assert.match((await call('iso', 'search_findings', { query: 'ibex' })).text, /No matching/);
+  const bad = [
+    { to: ['all'] }, { to: ['devbox-3'], texts: [{ name: 'a.md', text: 'x' }] }, { to: ['devbox-9'], texts: [{ name: 'a.md', text: 'x' }] },
+    { to: ['all'], texts: [{ name: '.env', text: 'x' }] }, { to: ['all'], uploads: [99999] },
+    { to: ['all'], git: { repo: 'https://me:token@example.com/r', branch: 'b' } },
+  ];
+  for (const args of bad) assert.ok((await call('box1', 'hand_over', { title: 't', note: 'n', ...args })).error, JSON.stringify(args));
+  assert.equal((await upload('box1', 'id_rsa', 'x')).status, 400);
+});
+
+test('document names cannot break out of a path or a quoted command', async () => {
+  await call('box1', 'hand_over', { title: 'lemur', note: 'n', to: ['devbox-2'], texts: [{ name: '../../x"$(calc)`;&.md', text: 'x' }] });
+  const line = (await call('box2', 'search_findings', { query: 'lemur' })).text.split('\n').find((l) => l.startsWith('- document:'));
+  assert.doesNotMatch(line, /["$`;&/\\]/);
+});

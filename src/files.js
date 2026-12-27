@@ -8,7 +8,7 @@ const SECRET = [
   /\.(pem|key|pfx|p12|kdbx|ppk)$/i, /^\.(npmrc|netrc|git-credentials)$/i, /^credentials(\.json)?$/i,
 ];
 const MAX_TEXT = 100_000;
-const isSecret = (rel) => rel.split(/[\\/]/).some((part) => SECRET.some((re) => re.test(part)));
+export const isSecret = (rel) => rel.split(/[\\/]/).some((part) => SECRET.some((re) => re.test(part)));
 
 /** Resolves "share/sub/file" for a machine, or throws. The same error covers "missing" and "not allowed". */
 export function resolveShared(config, machine, ref) {
@@ -60,6 +60,10 @@ export function listFiles(config, machine, ref) {
 export function readText(config, machine, ref, { offset = 1, limit = 2000 } = {}) {
   const f = resolveShared(config, machine, ref);
   if (!f.stat.isFile()) throw new Error(`"${f.ref}" is a folder. Use list_files.`);
+  return readLines(f, { offset, limit });
+}
+
+export function readLines(f, { offset, limit }) {
   if (f.stat.size > 20_000_000) return { ref: f.ref, binary: true };
   const buf = fs.readFileSync(f.real);
   if (buf.subarray(0, 8192).includes(0)) return { ref: f.ref, binary: true };
