@@ -1,6 +1,7 @@
 {
   "name": "context-bridge",
-  "version": "0.3.2",
+  "version": "0.4.0",
+  "repository": "https://github.com/AlexPeppas/context-bridge",
   "private": true,
   "type": "module",
   "engines": {
@@ -11,7 +12,9 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "build": "esbuild src/cli.js --bundle --platform=node --format=esm --target=node22 --outfile=dist/bridge.mjs --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\""
+    "smoke": "node tests/smoke/smoke.mjs",
+    "test:install": "node tests/install/install.mjs",
+    "build": "esbuild src/cli.js --bundle --platform=node --format=esm --target=node22 --outfile=bridge.mjs --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\" && node src/write-connect.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

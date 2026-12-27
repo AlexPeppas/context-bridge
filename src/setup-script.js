@@ -1,9 +1,7 @@
-// The PowerShell file that connects one machine. It contains that machine's token.
-export function setupScript({ name, token, port }) {
-  return `# Context bridge setup for ${name}. Contains a secret token: delete this file after running it.
-$ErrorActionPreference = 'Stop'
-$url = 'http://127.0.0.1:${port}'
-$token = '${token}'
+// One PowerShell body connects a machine's harnesses to the hub. It is used two ways:
+// connect.ps1 (written by the build, takes the token as a parameter) and add-machine's per-machine script.
+const BODY = `
+$url = "http://127.0.0.1:$port"
 $dir = Join-Path $HOME '.context-bridge'
 New-Item -ItemType Directory -Force $dir | Out-Null
 $curlFile = Join-Path $dir 'curl.txt'
@@ -51,10 +49,40 @@ if (Get-Command copilot -ErrorAction SilentlyContinue) {
   if ($LASTEXITCODE) { throw 'copilot mcp add failed' }
   Write-Host 'Copilot CLI: connected.'
 }
-if (-not $found) { Write-Warning 'Neither claude nor copilot is on PATH here.' }
+if (Get-Command codex -ErrorAction SilentlyContinue) {
+  $found = $true
+  $ErrorActionPreference = 'Continue'
+  codex mcp remove context-bridge 2>&1 | Out-Null
+  $ErrorActionPreference = 'Stop'
+  # "codex mcp add" can only name an environment variable for the token, so write the entry directly.
+  $codexDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+  New-Item -ItemType Directory -Force $codexDir | Out-Null
+  $codexFile = Join-Path $codexDir 'config.toml'
+  $old = if (Test-Path $codexFile) { [IO.File]::ReadAllText($codexFile).TrimEnd() } else { '' }
+  if ($old -match '(?m)^\\s*\\[mcp_servers\\.context-bridge') { throw "Could not replace the context-bridge entry in $codexFile. Remove it and run this again." }
+  if ($old) { $old += "\`n\`n" }
+  [IO.File]::WriteAllText($codexFile, $old + "[mcp_servers.context-bridge]\`nurl = \`"$url/mcp\`"\`nhttp_headers = { Authorization = \`"Bearer $token\`" }\`n")
+  Write-Host 'Codex: connected.'
+}
+if (-not $found) { Write-Warning 'None of claude, copilot or codex is on PATH here. Install one, then run this again.' }
 
 $code = & $(if ($env:OS -eq 'Windows_NT') { 'curl.exe' } else { 'curl' }) -K $curlFile -o $(if ($env:OS -eq 'Windows_NT') { 'NUL' } else { '/dev/null' }) -w '%{http_code}' -d '{}' "$url/hook"
-if ($code -eq '200') { Write-Host 'Hub reached. ${name} is ready.' }
+if ($code -eq '200') { Write-Host "Hub reached. $name is ready." }
 else { Write-Warning "Saved, but the hub did not answer (got $code). Check that the hub and the tunnel are running." }
 `;
-}
+
+/** Contains the machine's token, so it is meant to be run once and deleted. */
+export const setupScript = ({ name, token, port }) =>
+  `# Context bridge setup for ${name}. Contains a secret token: delete this file after running it.
+$ErrorActionPreference = 'Stop'
+$name = '${name}'
+$token = '${token}'
+$port = ${port}
+${BODY}`;
+
+export const connectScript = () =>
+  `# Generated from src/setup-script.js by "npm run build". Do not edit.
+# Connects Claude Code, Copilot CLI and Codex on this machine to the hub. install.ps1 calls this.
+param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Token, [Parameter(Mandatory)][int]$Port)
+$ErrorActionPreference = 'Stop'
+${BODY}`;

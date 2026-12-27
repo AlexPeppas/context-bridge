@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { authenticate, loadConfig } from './config.js';
+import { authenticate, loadConfig, redeemInvite } from './config.js';
 import { resolveShared } from './files.js';
 import { documentName, openStore } from './store.js';
 import { buildServer } from './tools.js';
@@ -69,8 +69,15 @@ export async function startHub(home, { port, onPending = () => {} } = {}) {
       if (!LOCAL.test(req.headers.host ?? '') || req.headers.origin) return send(403, 'Forbidden');
       const url = new URL(req.url, 'http://localhost');
       const config = loadConfig(home);
-      const machine = authenticate(config, req.headers.authorization);
       const client = String(req.headers['user-agent'] ?? '').slice(0, 200) || null;
+      // The only route without a token: a new devbox trades its one-time invite for one.
+      if (url.pathname === '/join' && req.method === 'POST') {
+        const joined = redeemInvite(home, (await readBody(req)).slice(0, 100));
+        store.log({ machine: joined?.machine, action: 'join', error: joined ? null : 'Unknown, used or expired invite', client });
+        if (!joined) return send(403, 'This invite is unknown, used or expired. Make a new one on the main PC.');
+        return send(200, JSON.stringify(joined), 'application/json');
+      }
+      const machine = authenticate(config, req.headers.authorization);
       if (!machine) {
         store.log({ action: 'connect', detail: url.pathname, error: 'Unknown machine token', client });
         return send(401, 'Unknown machine token');

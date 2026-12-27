@@ -7,6 +7,7 @@ import * as cfg from './config.js';
 import { startHub } from './hub.js';
 import { setupScript } from './setup-script.js';
 import { openStore } from './store.js';
+import pkg from '../package.json' with { type: 'json' };
 
 // node:sqlite still prints an "experimental" notice on every start; keep every other warning.
 process.removeAllListeners('warning');
@@ -16,12 +17,14 @@ const HELP = `Context bridge. Run these on the main PC.
 
   init [--name main-pc] [--port 8787]            create the bridge
   hub                                            run it (leave this open)
-  add-machine <name> [--isolated] [--json]       add a devbox, or give it a new token
+  invite <name> [--isolated] [--json]            print a one-time install command for a devbox
+  add-machine <name> [--isolated] [--json]       add a devbox by hand, or give it a new token
                                                  (--json also prints the token, for tests)
   remove-machine <name>                          revoke a devbox
   share <name> <folder or file> --machines a,b   let those machines read it
   unshare <name>
-  status                                         machines and shares
+  status [--json]                                machines, invites and shares
+  set-tunnel <id>                                the dev tunnel that invites point to
   log [--json] [--after <id>] [--limit 50]       who called what, and whether it was allowed
 
 In the hub window: pending, approve <question>, deny <question>`;
@@ -87,6 +90,20 @@ const commands = {
     const name = need(args[0], 'machine name');
     writeSetup(name, cfg.addMachine(home, name, { isolated: !!values.isolated }));
   },
+  invite() {
+    const name = need(args[0], 'machine name');
+    const { tunnel, port } = cfg.loadConfig(home);
+    if (!tunnel) throw new Error('No dev tunnel yet. Run install.ps1 main first.');
+    const invite = `${cfg.addInvite(home, name, { isolated: !!values.isolated })}@${tunnel}:${port}`;
+    const command = `powershell -ExecutionPolicy Bypass -File .\\install.ps1 devbox -Invite ${invite}`;
+    if (values.json) return console.log(JSON.stringify({ machine: name, invite, command }));
+    console.log(`Give this to an agent on ${name}, or run the command there yourself. The invite works once, for 24 hours.
+
+Clone ${pkg.repository} (or pull it if it is already there). From that folder, run:
+${command}
+If it prints ACTION NEEDED, show me that text and wait for me. When it says the machine is ready, tell me to restart open agent sessions.`);
+  },
+  'set-tunnel'() { cfg.setTunnel(home, need(args[0], 'tunnel ID')); },
   'remove-machine'() { cfg.removeMachine(home, need(args[0], 'machine name')); console.log(`Revoked ${args[0]}.`); },
   share() {
     const machines = (values.machines ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -96,7 +113,14 @@ const commands = {
   unshare() { cfg.removeShare(home, need(args[0], 'share name')); console.log(`Stopped sharing ${args[0]}.`); },
   status() {
     const c = cfg.loadConfig(home);
-    console.log('Machines:');
+    const invited = Object.values(c.invites ?? {}).filter((i) => i.expires > Date.now()).map((i) => i.machine);
+    if (values.json) {
+      return console.log(JSON.stringify({
+        main: c.main, port: c.port, tunnel: c.tunnel ?? null, invited, shares: c.shares,
+        machines: Object.entries(c.machines).map(([name, m]) => ({ name, isolated: !!m.isolated })),
+      }));
+    }
+    console.log(`Tunnel: ${c.tunnel ?? 'none'}\nInvited, not joined: ${invited.join(', ') || 'none'}\nMachines:`);
     for (const [n, m] of Object.entries(c.machines)) console.log(`  ${n}${n === c.main ? ' (main)' : ''}${m.isolated ? ' (isolated)' : ''}`);
     console.log('Shares:');
     for (const [n, s] of Object.entries(c.shares)) console.log(`  ${n}: ${s.path} -> ${s.machines.join(', ') || 'main only'}`);

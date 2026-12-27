@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+// Runs the real installers for a main PC and a devbox on one machine, in throwaway home folders.
+// `devtunnel`, `claude`, `copilot` and `codex` are stand-ins that record how they were called: both "machines"
+// share 127.0.0.1, so no tunnel is needed. Uses Windows PowerShell on Windows and pwsh elsewhere.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const isWindows = process.platform === 'win32';
+const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bridge install ')));
+const bin = path.join(tmp, 'bin');
+const calls = path.join(tmp, 'calls.txt');
+const signedIn = path.join(tmp, 'signed-in');
+fs.mkdirSync(bin);
+// The space in the path is deliberate.
+const app = path.join(tmp, 'context bridge');
+fs.mkdirSync(app);
+for (const f of ['bridge.mjs', 'install.ps1', 'start.ps1', 'connect.ps1']) fs.copyFileSync(path.join(repo, f), path.join(app, f));
+
+const fake = path.join(tmp, 'fake.cjs');
+fs.writeFileSync(fake, `
+const fs = require('fs'); const [name, ...args] = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify([name, ...args]) + '\\n');
+if (name === 'codex' && args[1] === 'remove') {
+  const file = require('path').join(require('os').homedir(), '.codex', 'config.toml');
+  if (fs.existsSync(file)) fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/\\[mcp_servers.context-bridge\\][^[]*/, ''));
+}
+if (name === 'devtunnel') {
+  const line = args.join(' ');
+  if (line === 'user show') console.log(fs.existsSync(${JSON.stringify(signedIn)}) ? 'Logged in as someone@example.com using Microsoft.' : 'Not logged in.');
+  if (args[0] === 'create') console.log('Tunnel ID             : ' + args[1] + '.usw2');
+  if (args[0] === 'show' && !fs.existsSync(${JSON.stringify(calls)} + '.created')) process.exit(2);
+  if (args[0] === 'port') fs.writeFileSync(${JSON.stringify(calls)} + '.created', '');
+  if (args[0] === 'host' || args[0] === 'connect') setTimeout(() => {}, 120000);
+}
+`);
+for (const name of ['devtunnel', 'claude', 'copilot', 'codex']) {
+  if (isWindows) fs.writeFileSync(path.join(bin, `${name}.cmd`), `@"${process.execPath}" "${fake}" ${name} %*\r\n`);
+  else fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${fake}" ${name} "$@"\n`, { mode: 0o755 });
+}
+
+const sys = process.env.SystemRoot;
+const PATH = [bin, path.dirname(process.execPath), ...(isWindows ? [`${sys}\\System32`, `${sys}\\System32\\WindowsPowerShell\\v1.0`] : ['/usr/bin', '/bin'])].join(path.delimiter);
+const shell = isWindows ? 'powershell.exe' : spawnSync('which', ['pwsh'], { encoding: 'utf8' }).stdout.trim();
+if (!shell) { console.log('SKIPPED: needs PowerShell.'); process.exit(0); }
+
+function machine(name) {
+  const home = path.join(tmp, name);
+  fs.mkdirSync(home);
+  const drive = path.parse(home).root.replace(/[\\/]$/, '');
+  const set = { PATH, HOME: home, USERPROFILE: home, HOMEDRIVE: drive, HOMEPATH: home.slice(drive.length) };
+  const drop = [...Object.keys(set), 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'COPILOT_HOME', 'CONTEXT_BRIDGE_HOME'];
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !drop.includes(k.toUpperCase()))), ...set };
+  const ps = (...args) => {
+    const r = spawnSync(shell, ['-NoProfile', '-NonInteractive', ...(isWindows ? ['-ExecutionPolicy', 'Bypass'] : []), ...args], { cwd: app, env, encoding: 'utf8', timeout: 120_000 });
+    return { code: r.status, out: `${r.stdout}${r.stderr}` };
+  };
+  assert.equal(ps('-Command', '$HOME').out.trim(), home, 'PowerShell would use a real home folder; stopping');
+  return {
+    home, ps, file: (...p) => path.join(home, '.context-bridge', ...p),
+    install: (...args) => ps('-File', path.join(app, 'install.ps1'), ...args),
+    bridge: (...args) => {
+      const r = spawnSync(process.execPath, [path.join(app, 'bridge.mjs'), ...args], { env, encoding: 'utf8' });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout;
+    },
+    stop: (part) => { try { const pid = parseInt(fs.readFileSync(path.join(home, '.context-bridge', `${part}.pid`), 'utf8'), 10); if (isWindows) spawnSync('taskkill', ['/pid', String(pid), '/t', '/f']); else process.kill(pid); } catch { /* not started */ } },
+  };
+}
+const said = () => fs.readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+const token = (m) => /Bearer ([^"]+)/.exec(fs.readFileSync(m.file('curl.txt'), 'utf8'))[1];
+const port = await new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port: p } = s.address(); s.close(() => resolve(p)); }); });
+const main = machine('main'), box = machine('box');
+const step = (text) => console.log(`PASS  ${text}`);
+
+try {
+  let r = main.install('main', '-Port', String(port));
+  assert.equal(r.code, 3, r.out);
+  assert.match(r.out, /ACTION NEEDED[\s\S]*devtunnel user login/);
+  step('Without a Dev Tunnels sign-in, the installer stops and says what the person must do');
+
+  fs.writeFileSync(signedIn, '');
+  r = main.install('main', '-Port', String(port));
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /READY: the main PC/);
+  const { tunnel } = JSON.parse(main.bridge('status', '--json'));
+  assert.match(tunnel, /^context-bridge-[0-9a-f]{8}\.usw2$/);
+  assert.ok(said().some((c) => c.join(' ') === `devtunnel port create ${tunnel} -p ${port} --protocol http`));
+  assert.ok(said().some((c) => c.join(' ') === `devtunnel host ${tunnel}`));
+  assert.ok(!fs.existsSync(main.file('setup', 'main-pc.ps1')), 'the script with the token was left behind');
+  assert.ok(!said().some((c) => c.includes('--allow-anonymous') || c.includes('-a')));
+  step('The main PC install creates the bridge and a private tunnel, and starts both');
+
+  const mainToken = token(main);
+  r = main.install('main');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(token(main), mainToken);
+  assert.equal(said().filter((c) => c[1] === 'create').length, 1, 'a second tunnel was created');
+  assert.equal(said().filter((c) => c[1] === 'host').length, 1, 'a second tunnel host was started');
+  step('Running it again changes nothing');
+
+  const { invite, command } = JSON.parse(main.bridge('invite', 'devbox-1', '--json'));
+  assert.ok(command.endsWith(`devbox -Invite ${invite}`));
+  fs.mkdirSync(path.join(box.home, '.codex'));
+  fs.writeFileSync(path.join(box.home, '.codex', 'config.toml'), 'model = "x"\n');
+  r = box.install('devbox', '-Invite', invite);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /READY: devbox-1/);
+  assert.ok(said().some((c) => c.join(' ') === `devtunnel connect ${tunnel}`));
+  const t = token(box);
+  assert.ok(!r.out.includes(t), 'the token was printed');
+  for (const h of ['claude', 'copilot']) assert.ok(said().some((c) => c[0] === h && c.includes('add') && c.includes(`http://127.0.0.1:${port}/mcp`) && c.includes(`Authorization: Bearer ${t}`)), `${h} not connected`);
+  const codex = fs.readFileSync(path.join(box.home, '.codex', 'config.toml'), 'utf8');
+  assert.ok(codex.startsWith('model = "x"\n') && codex.includes('[mcp_servers.context-bridge]') && codex.includes(t));
+  const res = await fetch(`http://127.0.0.1:${port}/hook`, { method: 'POST', body: '{}', headers: { Authorization: `Bearer ${t}` } });
+  assert.equal(res.status, 200);
+  assert.match(main.bridge('log', '--json'), /"machine":"devbox-1".*"action":"join".*"allowed":true/);
+  step('One command with the invite joins a devbox and connects Claude, Copilot and Codex');
+
+  r = box.install('devbox', '-Invite', invite);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(token(box), t);
+  const other = machine('box2');
+  r = other.install('devbox', '-Invite', invite);
+  assert.equal(r.code, 3, r.out);
+  assert.match(r.out, /ACTION NEEDED[\s\S]*used or expired/);
+  other.stop('tunnel');
+  step('A joined devbox keeps its token, and the used invite does not work on another machine');
+  console.log('\nALL PASSED');
+} catch (e) {
+  console.error(e);
+  console.error('Calls:', fs.existsSync(calls) ? said() : 'none');
+  process.exitCode = 1;
+} finally {
+  for (const [m, part] of [[main, 'hub'], [main, 'tunnel'], [box, 'tunnel']]) m.stop(part);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}

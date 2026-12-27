@@ -1,6 +1,6 @@
 # Context bridge (P0 prototype)
 
-One hub on your main PC. Agents on your devboxes, in Claude Code, Copilot CLI or any harness that supports HTTP MCP servers, use it to read permitted files, hand documents to each other, and broadcast findings.
+One hub on your main PC. Agents on your devboxes, in Claude Code, Copilot CLI, Codex or any harness that supports HTTP MCP servers, use it to read permitted files, hand documents to each other, and broadcast findings.
 
 It does not replace Git. Code and experiment results travel as pushed branches; the bridge carries the documents around them and can point to a branch.
 
@@ -11,59 +11,20 @@ devbox:   devtunnel connect  -->  127.0.0.1:8787  <-- Claude / Copilot
 
 The tunnel stays private to your account, and each machine also has its own token.
 
-## Set up the main PC
+## Install
 
-Needs Node.js 22.13 or later and the `devtunnel` CLI. In PowerShell, from this folder:
-
-```powershell
-node bridge.mjs init
-powershell -ExecutionPolicy Bypass -File "$HOME\.context-bridge\setup\main-pc.ps1"
-
-node bridge.mjs add-machine devbox-1
-node bridge.mjs add-machine devbox-2
-node bridge.mjs share notes "$HOME\bridge-test" --machines devbox-1,devbox-2
-```
-
-Start with a test folder, not real private files. The setup script says the hub did not answer until the hub is running; that is expected here.
-
-Create the tunnel once:
+Clone this repository on the main PC and on each devbox, then run one command on each. [INSTALL.md](INSTALL.md) has the details, and is written so that an agent can follow it.
 
 ```powershell
-devtunnel user login
-devtunnel create context-bridge
-devtunnel port create context-bridge -p 8787 --protocol http
+# Main PC
+powershell -ExecutionPolicy Bypass -File .\install.ps1 main
+node bridge.mjs invite devbox-1
+
+# Devbox, using the invite printed above
+powershell -ExecutionPolicy Bypass -File .\install.ps1 devbox -Invite <invite>
 ```
 
-Then keep these running, each in its own window. If `create` printed a longer tunnel ID, use that one everywhere.
-
-```powershell
-node bridge.mjs hub
-devtunnel host context-bridge
-```
-
-Do not add `--allow-anonymous`. Dev tunnels expire after at most 30 days, so you may need to create it again.
-
-To check the bridge on this PC first, run `node tests\smoke\smoke.mjs`. It takes a few seconds, uses a temporary bridge of its own, and ends with `ALL PASSED`. See `tests\smoke\README.md`.
-
-## Set up each devbox
-
-Needs the `devtunnel` CLI, plus Claude Code or Copilot CLI. Node is not needed for the bridge.
-
-1. Sign in with the same account and leave the tunnel connected:
-   ```powershell
-   devtunnel user login
-   devtunnel connect context-bridge
-   ```
-2. Copy that devbox's script from `~\.context-bridge\setup\` on the main PC, run it, then delete both copies. It holds the devbox's token.
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\devbox-1.ps1
-   ```
-   It should end with "Hub reached".
-3. Restart any open Claude or Copilot session.
-
-If that machine sets `HTTP_PROXY`, also set `NO_PROXY` to include `127.0.0.1,localhost`, or Claude and Copilot may send bridge calls to the proxy. The script already covers curl.
-
-The script adds the MCP server to Claude Code and Copilot CLI for your user. For Claude Code it also adds three hooks to `settings.json` (after saving a copy as `settings.json.before-context-bridge`) that tell a running session when something new arrives. Those hooks send the hub each hook event, including tool output; the hub uses only the session id and event name and stores neither prompts nor tool output.
+This connects Claude Code, Copilot CLI and Codex, whichever are on that machine. The repository holds no tokens: each invite works once, for 24 hours, and the devbox trades it for its own token through the private tunnel.
 
 ## Try it
 
@@ -74,9 +35,9 @@ The script adds the MCP server to Claude Code and Copilot CLI for your user. For
 
 To hand something over, on devbox-1: "Push this branch, then hand over plan.docx and a short handover note to devbox-2, pointing at the branch." On devbox-2: "Pick up the handover from devbox-1 and save its documents here."
 
-## Update from an earlier version
+## Update
 
-Stop the hub, replace this folder with the new one, and start the hub again. Your machines, shares and findings are kept, and the devboxes need no changes. Restart open agent sessions so they see new tools.
+On the main PC, run `git pull`, close the hub window, and run `start.ps1`. Machines, shares and findings are kept. On a devbox, run `git pull` and `install.ps1 devbox` (no invite needed), then restart open agent sessions.
 
 ## Approve private answers
 
@@ -135,7 +96,7 @@ This prints one JSON object per line, oldest first. It works while the hub is ru
 {"id":7,"at":"2026-12-27T17:40:00.000Z","machine":"devbox-1","agent":"claude","action":"hand_over","detail":"Treatment B -> devbox-2","item":12,"allowed":true,"error":null,"client":"..."}
 ```
 
-- `action` is the tool name, or `upload`, `download`, `notice` (a hook told a session about new items), `approve`, `deny`, or `connect` (an unknown token was refused; `machine` is null).
+- `action` is the tool name, or `upload`, `download`, `notice` (a hook told a session about new items), `approve`, `deny`, `join` (a devbox used an invite), or `connect` (an unknown token was refused; `machine` is null).
 - `item` is the id of what the call created or answered. A `check_inbox` entry that returned something has the detail `items 12, 11`, so sending and receiving can be matched by id.
 - `client` is the caller's user agent, as claimed by the caller. `agent` is also self-declared. `machine` is proven by the token.
 - Without `--after` you get the latest entries.
@@ -156,4 +117,13 @@ For scripted tests: set `CONTEXT_BRIDGE_HOME` to an empty folder and use `init -
 
 ## Develop
 
-`npm install`, `npm test`, `npm run build` (writes `dist/bridge.mjs`). Before publishing a build, run `node tests/smoke/smoke.mjs --bridge dist/bridge.mjs`.
+`npm install`, then:
+
+| Command | Does |
+|---|---|
+| `npm run build` | Writes `bridge.mjs` and `connect.ps1`. Commit both, because installs run them without npm. |
+| `npm test` | Unit tests |
+| `npm run smoke` | Whole bridge on one machine, as a separate process ([more](tests/smoke/README.md)) |
+| `npm run test:install` | Both installers, with stand-ins for the tunnel and agents |
+
+[tests/integration](tests/integration/README.md) checks a main PC with real devboxes.

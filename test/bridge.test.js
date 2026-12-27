@@ -259,3 +259,33 @@ test('a rejected call is in the log before its reply arrives', async () => {
   }
   store.close();
 });
+
+test('an invite is traded for a token once, and only for the machine it names', async () => {
+  const join = (code) => fetch(`${base}/join`, { method: 'POST', body: code });
+  const code = cfg.addInvite(home, 'devbox-7');
+  cfg.addShare(home, 'early', notes, ['devbox-7']); // sharing with an invited machine works before it joins
+  assert.equal((await join('WRONG-CODE')).status, 403);
+  const joined = await (await join(code.toLowerCase().replaceAll('-', ' '))).json();
+  assert.equal(joined.machine, 'devbox-7');
+  assert.equal((await get('/files?path=early/plan.md', joined.token)).status, 200);
+  assert.equal((await join(code)).status, 403, 'used twice');
+
+  const replaced = cfg.addInvite(home, 'devbox-8');
+  const cancelled = cfg.addInvite(home, 'devbox-8');
+  assert.equal((await join(replaced)).status, 403, 'a newer invite replaces the old one');
+  cfg.removeMachine(home, 'devbox-8');
+  assert.equal((await join(cancelled)).status, 403, 'removing the machine cancels its invite');
+
+  const late = cfg.addInvite(home, 'devbox-9');
+  const config = cfg.loadConfig(home);
+  for (const i of Object.values(config.invites)) i.expires = 1;
+  cfg.saveConfig(home, config);
+  assert.equal((await join(late)).status, 403, 'expired');
+  assert.throws(() => cfg.addInvite(home, 'main-pc'));
+  assert.doesNotMatch(fs.readFileSync(path.join(home, 'config.json'), 'utf8'), new RegExp(code));
+});
+
+test('the built files match the source', async () => {
+  const { connectScript } = await import('../src/setup-script.js');
+  assert.equal(fs.readFileSync(new URL('../connect.ps1', import.meta.url), 'utf8'), connectScript());
+});
