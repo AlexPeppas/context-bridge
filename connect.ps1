@@ -32,7 +32,7 @@ if (Get-Command claude -ErrorAction SilentlyContinue) {
   }
   if (-not $settings.hooks) { $settings | Add-Member hooks ([pscustomobject]@{}) -Force }
   $exe = if ($env:OS -eq 'Windows_NT') { 'curl.exe' } else { 'curl' }
-  $command = $exe + ' -m 3 -K "' + $curlFile.Replace('\', '/') + '" --data-binary @- ' + $url + '/hook || exit 0'
+  $command = $exe + ' -m 3 -K "' + $curlFile.Replace('\', '/') + '" --data-binary "@-" ' + $url + '/hook || exit 0'
   if ($env:OS -eq 'Windows_NT') { $command = $command.Replace(' || exit 0', '; exit 0') }
   foreach ($event in 'SessionStart', 'UserPromptSubmit', 'PostToolUse') {
     $keep = @($settings.hooks.$event | Where-Object { $_ -and -not (($_ | ConvertTo-Json -Depth 20) -like '*.context-bridge/curl.txt*') })
