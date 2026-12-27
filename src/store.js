@@ -22,6 +22,7 @@ export function openStore(home) {
   const db = new DatabaseSync(path.join(home, 'bridge.db'));
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS items (
       id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
       kind TEXT NOT NULL,              -- finding | handover | message | private_question
@@ -35,6 +36,10 @@ export function openStore(home) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, target TEXT, line INTEGER,
       machine TEXT, agent TEXT, note TEXT);
     CREATE INDEX IF NOT EXISTS by_target ON annotations(target);
+    -- Answers wait here, outside items, so nothing can deliver one before the person approves it.
+    CREATE TABLE IF NOT EXISTS answers (
+      question INTEGER PRIMARY KEY REFERENCES items(id), status TEXT NOT NULL, -- pending | approved | denied
+      agent TEXT, answer TEXT, at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS log (at INTEGER, machine TEXT, action TEXT, detail TEXT, ok INTEGER);
     -- item is NULL between uploading a document and handing it over.
     CREATE TABLE IF NOT EXISTS documents (
@@ -46,8 +51,10 @@ export function openStore(home) {
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   const run = (sql, ...a) => db.prepare(sql).run(...a);
-  // Added after the first version.
-  if (!all('PRAGMA table_info(items)').some((c) => c.name === 'git')) db.exec('ALTER TABLE items ADD COLUMN git TEXT');
+  // Columns added after the first version.
+  for (const [table, column, type] of [['items', 'git', 'TEXT'], ['log', 'agent', 'TEXT'], ['log', 'item', 'INTEGER'], ['log', 'error', 'TEXT'], ['log', 'client', 'TEXT']]) {
+    if (!all(`PRAGMA table_info(${table})`).some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
   const documentPath = (id) => path.join(home, 'documents', String(id));
   const documentText = (id) => {
     const fd = fs.openSync(documentPath(id), 'r');
@@ -70,9 +77,19 @@ export function openStore(home) {
 
   return {
     close: () => db.close(),
-    log: (machine, action, detail, ok) =>
-      run('INSERT INTO log VALUES (?,?,?,?,?)', Date.now(), machine, action, detail, ok ? 1 : 0),
-    readLog: (n = 50) => all('SELECT * FROM log ORDER BY rowid DESC LIMIT ?', n),
+    log: ({ machine = null, agent = null, action, detail = '', item = null, error = null, client = null }) =>
+      run('INSERT INTO log (at,machine,agent,action,detail,item,ok,error,client) VALUES (?,?,?,?,?,?,?,?,?)',
+        Date.now(), machine, agent, action, detail, item, error === null ? 1 : 0, error, client),
+    /** Oldest first: the latest `limit` entries, or the first `limit` after an id. */
+    readLog({ after, limit = 50 } = {}) {
+      const rows = after === undefined
+        ? all('SELECT rowid AS id, * FROM log ORDER BY rowid DESC LIMIT ?', limit).reverse()
+        : all('SELECT rowid AS id, * FROM log WHERE rowid > ? ORDER BY rowid LIMIT ?', after, limit);
+      return rows.map((r) => ({
+        id: r.id, at: new Date(r.at).toISOString(), machine: r.machine, agent: r.agent, action: r.action,
+        detail: r.detail, item: r.item, allowed: !!r.ok, error: r.error, client: r.client,
+      }));
+    },
     item: (id) => get('SELECT * FROM items WHERE id = ?', id),
 
     /** True if this machine sent the item or it was addressed to it. */
@@ -164,6 +181,13 @@ export function openStore(home) {
         return id;
       });
     },
+    answerState: (question) => get('SELECT * FROM answers WHERE question = ?', question),
+    holdAnswer: ({ question, agent, answer }) =>
+      run("INSERT INTO answers VALUES (?, 'pending', ?, ?, ?)", question, agent, answer, Date.now()),
+    pendingAnswers: () => all(`SELECT i.*, a.answer, a.agent AS answered_by FROM answers a JOIN items i ON i.id = a.question
+      WHERE a.status = 'pending' ORDER BY a.at`),
+    closeQuestion: (question, status) => run(`INSERT INTO answers (question, status, at) VALUES (?, ?, ?)
+      ON CONFLICT (question) DO UPDATE SET status = excluded.status, at = excluded.at`, question, status, Date.now()),
     documents: (item) => all('SELECT * FROM documents WHERE item = ? ORDER BY id', item),
     /** The document if this machine may see its handover, otherwise null. */
     document(id, machine, isolated) {

@@ -74,6 +74,10 @@ To hand something over, on devbox-1: "Push this branch, then hand over plan.docx
 
 Stop the hub, replace this folder with the new one, and start the hub again. Your machines, shares and findings are kept, and the devboxes need no changes. Restart open agent sessions so they see new tools.
 
+## Approve private answers
+
+When an agent on the main PC proposes an answer, the hub window shows the question and the exact answer. Type `approve 12` or `deny 12` there (`pending` shows the list again). There is no tool or command an agent can call to approve. The asking devbox gets the answer, or a note that you declined, in its inbox.
+
 ## What agents can do
 
 | Tool | Does |
@@ -84,16 +88,60 @@ Stop the hub, replace this folder with the new one, and start the hub again. You
 | `search_findings` | Search findings and handovers sent to this machine, including the text of text documents. |
 | `hand_over` | Send documents of any type, a note, or a pointer to a pushed Git branch to one machine or all of them. The receiver reads or saves them. |
 | `send_message`, `check_inbox` | Talk to one machine, one agent, or all. |
-| `ask_private` | Ask about files that are not shared. The question waits on the main PC, where an agent is told to get your yes before replying. |
+| `ask_private` | Ask about files that are not shared. The question waits on the main PC, where an agent proposes an answer with `answer_private` and the hub holds it until you approve. |
 
 `add-machine <name> --isolated` is for experiments: that box can publish, but receives only replies to its own messages.
 
 Findings are also saved as Markdown in `~\.context-bridge\findings`.
 
+## Tool reference
+
+Every tool takes an optional `agent` (letters, digits, `_ . -`, default `default`). `to` values are `"all"`, `"devbox-2"` or `"devbox-2/agent"`. Refused calls return an MCP result with `isError: true`.
+
+| Tool | Inputs (`?` = optional) |
+|---|---|
+| `list_files` | `path?` |
+| `read_file` | `path` (`share/file` or `document:<id>`), `offset?`, `limit?` |
+| `annotate` | `file` or `finding` (finding or handover id), `line?`, `note` |
+| `publish_finding` | `title`, `body`, `evidence?`, `confidence?` (low, medium, high), `tags?`, `to?` (list, default `["all"]`) |
+| `hand_over` | `title`, `note`, `to` (list), and at least one of `uploads?` (list of document numbers), `texts?` (list of `{name, text}`), `git?` (`{repo, branch, commit?}`); `tags?` |
+| `search_findings` | `query?`, `limit?` |
+| `send_message` | `to` (one value), `text`, `reply_to?` |
+| `check_inbox` | `include_read?` |
+| `ask_private` | `question`, `reason` |
+| `answer_private` | `question` (id), `answer`; main PC only |
+
+Files move over plain HTTP on the same address, with the same `Authorization: Bearer <token>` header:
+
+| Request | Does |
+|---|---|
+| `PUT /documents/<file name>` | Upload. Returns 201 and `Uploaded as document <id>...`; pass the id to `hand_over`. |
+| `GET /documents/<id>` | Download a handed-over document. |
+| `GET /files?path=<share/file>` | Download a shared file. |
+
+## Check what happened
+
+```powershell
+node bridge.mjs log --json --after 0 --limit 1000
+```
+
+This prints one JSON object per line, oldest first. It works while the hub is running:
+
+```json
+{"id":7,"at":"2026-12-27T17:40:00.000Z","machine":"devbox-1","agent":"claude","action":"hand_over","detail":"Treatment B -> devbox-2","item":12,"allowed":true,"error":null,"client":"..."}
+```
+
+- `action` is the tool name, or `upload`, `download`, `notice` (a hook told a session about new items), `approve`, `deny`, or `connect` (an unknown token was refused; `machine` is null).
+- `item` is the id of what the call created or answered. A receiver's own `read_file`, `download` or `check_inbox` entry shows it asked. The log does not list which items an inbox check returned.
+- `client` is the caller's user agent, as claimed by the caller. `agent` is also self-declared. `machine` is proven by the token.
+- Without `--after` you get the latest entries.
+
+For scripted tests: set `CONTEXT_BRIDGE_HOME` to an empty folder and use `init --port <port> --json` and `add-machine <name> --json`, which print `{machine, token, script}`. Approvals can be written to the hub process's standard input.
+
 ## Limits
 
 - **Sharing is the permission.** An agent that can read a file sends its contents to that agent's model provider, and nothing technical stops it from repeating them in a finding. Share private folders narrowly.
-- `ask_private` relies on the agent on the main PC following the instruction to ask you. The hub does not enforce the approval.
+- The hub holds every `answer_private` until you type `approve <question>` in the hub window. That covers answers sent the proper way: an agent on the main PC that ignores its instructions could still put private details in an ordinary message, or change the bridge's own files.
 - Tokens are stored in plain text in each machine's harness config. `remove-machine` revokes one immediately.
 - If the main PC sleeps or the hub stops, nothing is queued on the devboxes.
 - Only Claude Code sessions get new-item notices. Other harnesses see new items when they call `check_inbox`.

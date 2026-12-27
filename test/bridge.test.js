@@ -7,6 +7,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import * as cfg from '../src/config.js';
 import { startHub } from '../src/hub.js';
+import { openStore } from '../src/store.js';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-'));
 const home = path.join(tmp, 'home');
@@ -122,9 +123,22 @@ test('an isolated box can publish but only receives replies', async () => {
 test('ask_private goes only to the main PC, and the answer comes back, even to an isolated box', async () => {
   const id = Number((await call('iso', 'ask_private', { question: 'What share is tech?', reason: 'rebalancing' })).text.match(/\d+/)[0]);
   assert.doesNotMatch((await call('box2', 'check_inbox', { include_read: true })).text, /tech\?/);
-  assert.match((await call('main', 'check_inbox')).text, /get their yes/);
-  await call('main', 'send_message', { to: 'devbox-3', text: 'about 40%', reply_to: id });
+  assert.match((await call('main', 'check_inbox')).text, /answer_private/);
+  assert.ok((await call('main', 'send_message', { to: 'devbox-3', text: 'about 40%', reply_to: id })).error, 'cannot skip approval');
+  assert.ok((await call('box2', 'answer_private', { question: id, answer: 'x' })).error);
+  assert.equal((await call('main', 'answer_private', { question: id, answer: 'about 40%' })).error, false);
+  assert.equal((await call('iso', 'check_inbox')).text, 'Nothing new.', 'held until approved');
+  assert.ok((await call('main', 'answer_private', { question: id, answer: 'swapped' })).error, 'cannot be replaced while waiting');
+  hub.decide(id, true);
+  assert.throws(() => hub.decide(id, true));
   assert.match((await call('iso', 'check_inbox')).text, /about 40%/);
+
+  const second = Number((await call('box2', 'ask_private', { question: 'q2', reason: 'r', agent: 'a' })).text.match(/\d+/)[0]);
+  await call('main', 'answer_private', { question: second, answer: 'hidden value' });
+  hub.decide(second, false);
+  const reply = (await call('box2', 'check_inbox', { agent: 'a' })).text;
+  assert.match(reply, /declined to share/);
+  assert.doesNotMatch(reply, /hidden value/);
 });
 
 test('the hook announces a new item once per session, then stays quiet', async () => {
@@ -200,4 +214,28 @@ test('document names cannot break out of a path or a quoted command', async () =
   await call('box1', 'hand_over', { title: 'lemur', note: 'n', to: ['devbox-2'], texts: [{ name: '../../x"$(calc)`;&.md', text: 'x' }] });
   const line = (await call('box2', 'search_findings', { query: 'lemur' })).text.split('\n').find((l) => l.startsWith('- document:'));
   assert.doesNotMatch(line, /["$`;&/\\]/);
+});
+
+test('the log records every tool call, allowed or not, in a form a test can read', async () => {
+  const store = openStore(home);
+  const last = store.readLog({ limit: 1 }).at(-1).id;
+  const { tools } = await clients.box1.listTools();
+  const args = {
+    read_file: { path: 'notes/plan.md' }, annotate: { file: 'notes/plan.md', note: 'n' }, publish_finding: { title: 't', body: 'b' },
+    hand_over: { title: 't', note: 'n', to: ['main-pc'], texts: [{ name: 'a.md', text: 'x' }] }, send_message: { to: 'main-pc', text: 'x' },
+    ask_private: { question: 'q', reason: 'r' }, answer_private: { question: 1, answer: 'x' },
+  };
+  for (const t of tools) await call('box1', t.name, { ...args[t.name], agent: 'auditor' });
+  await call('box1', 'read_file', { agent: 'auditor' }).catch(() => {}); // invalid: no path
+  await call('box1', 'no_such_tool', { agent: 'auditor' }).catch(() => {});
+  await get('/mcp', 'wrong-token');
+
+  const rows = store.readLog({ after: last, limit: 100 });
+  store.close();
+  assert.deepEqual(rows.map((r) => [r.machine, r.agent, r.action, r.allowed]), [
+    ...tools.map((t) => ['devbox-1', 'auditor', t.name, t.name !== 'answer_private']),
+    ['devbox-1', 'auditor', 'read_file', false], ['devbox-1', 'auditor', 'no_such_tool', false], [null, null, 'connect', false],
+  ]);
+  assert.ok(rows.find((r) => r.action === 'hand_over').item > 0);
+  assert.ok(rows.every((r) => r.allowed === (r.error === null) && Date.parse(r.at)));
 });

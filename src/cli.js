@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
 import * as cfg from './config.js';
 import { startHub } from './hub.js';
@@ -15,18 +16,21 @@ const HELP = `Context bridge. Run these on the main PC.
 
   init [--name main-pc] [--port 8787]            create the bridge
   hub                                            run it (leave this open)
-  add-machine <name> [--isolated]                add a devbox, or give it a new token
+  add-machine <name> [--isolated] [--json]       add a devbox, or give it a new token
+                                                 (--json also prints the token, for tests)
   remove-machine <name>                          revoke a devbox
   share <name> <folder or file> --machines a,b   let those machines read it
   unshare <name>
   status                                         machines and shares
-  log                                            who read or sent what`;
+  log [--json] [--after <id>] [--limit 50]       who called what, and whether it was allowed
+
+In the hub window: pending, approve <question>, deny <question>`;
 
 const { positionals: [command, ...args], values } = parseArgs({
   allowPositionals: true,
   options: {
     name: { type: 'string' }, port: { type: 'string' }, machines: { type: 'string' },
-    isolated: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    isolated: { type: 'boolean' }, json: { type: 'boolean' }, after: { type: 'string' }, limit: { type: 'string' }, help: { type: 'boolean', short: 'h' },
   },
 });
 const home = cfg.defaultHome();
@@ -36,8 +40,16 @@ function writeSetup(name, token) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, `${name}.ps1`);
   fs.writeFileSync(file, setupScript({ name, token, port: cfg.loadConfig(home).port }), { mode: 0o600 });
+  if (values.json) return console.log(JSON.stringify({ machine: name, token, script: file }));
   console.log(`Setup script for ${name}: ${file}\nRun it once on ${name}, then delete it. It contains that machine's token.`);
 }
+/** Other machines wrote this text, so drop control characters that could redraw the window. */
+const plain = (s) => String(s).replace(/[^\P{C}\n\t]/gu, '');
+const count = (value, name) => {
+  if (value === undefined) return undefined;
+  if (!/^\d+$/.test(value)) throw new Error(`--${name} must be a whole number.`);
+  return Number(value);
+};
 const need = (value, what) => { if (!value) throw new Error(`Missing ${what}.\n\n${HELP}`); return value; };
 
 const commands = {
@@ -48,8 +60,28 @@ const commands = {
     writeSetup(name, cfg.initConfig(home, { main: name, port }));
   },
   async hub() {
-    const { port } = await startHub(home);
-    console.log(`Context bridge hub on http://127.0.0.1:${port} (this PC only; devboxes arrive through the dev tunnel).`);
+    const showPending = () => {
+      const waiting = hub.pending();
+      if (!waiting.length) console.log('Nothing is waiting for approval.');
+      for (const q of waiting) {
+        console.log(`\n=== ${plain(q.from_machine)}/${plain(q.from_agent)} asks (question ${q.id}) ===\n${plain(q.body)}\n`
+          + `--- Proposed answer from ${plain(q.answered_by)} ---\n${plain(q.answer)}\n--- Type "approve ${q.id}" to send it, or "deny ${q.id}" ---`);
+      }
+    };
+    const hub = await startHub(home, { onPending: () => showPending() });
+    console.log(`Context bridge hub on http://127.0.0.1:${hub.port} (this PC only; devboxes arrive through the dev tunnel).`);
+    if (hub.pending().length) showPending();
+    // Approval is typed here and nowhere else, so an agent cannot give it through a tool or this CLI.
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      const [word, id] = line.trim().split(/\s+/);
+      try {
+        if (word === 'pending') showPending();
+        else if ((word === 'approve' || word === 'deny') && /^\d+$/.test(id ?? '')) {
+          hub.decide(Number(id), word === 'approve');
+          console.log(`Question ${id}: ${word === 'approve' ? 'answer sent' : 'declined'}.`);
+        } else if (word) console.log('Commands: pending, approve <question>, deny <question>');
+      } catch (e) { console.log(e.message); }
+    });
   },
   'add-machine'() {
     const name = need(args[0], 'machine name');
@@ -72,8 +104,9 @@ const commands = {
   log() {
     cfg.loadConfig(home);
     const store = openStore(home);
-    for (const r of store.readLog().reverse()) {
-      console.log(`${new Date(r.at).toLocaleString()}  ${r.machine}  ${r.action}  ${r.detail}${r.ok ? '' : '  REFUSED'}`);
+    for (const r of store.readLog({ after: count(values.after, 'after'), limit: count(values.limit, 'limit') })) {
+      console.log(values.json ? JSON.stringify(r)
+        : plain(`${new Date(r.at).toLocaleString()}  ${r.machine ?? 'unknown'}${r.agent ? `/${r.agent}` : ''}  ${r.action}  ${r.detail}${r.allowed ? '' : `  REFUSED: ${r.error}`}`));
     }
     store.close();
   },

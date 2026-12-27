@@ -29,8 +29,8 @@ function render(store, r, port) {
     'Read a text one with read_file, path "document:<id>". To save one, in a shell on this machine (curl.exe on Windows):',
     `${CURL} -o "<local file>" http://127.0.0.1:${port}/documents/<id>`].join('\n');
   if (r.kind === 'private_question') {
-    head.push('Before answering: show the person this question and your proposed answer, and get their yes. '
-      + `Then reply with send_message, reply_to ${r.id}, giving the smallest answer that works rather than file contents.`);
+    head.push(`Answer with answer_private, question ${r.id}, giving the smallest answer that works rather than file contents. `
+      + 'The hub holds it until the person approves it in the hub window. Do not send the answer any other way.');
   }
   return [head.join('\n'), r.body, r.evidence && `Evidence: ${r.evidence}`, files,
     ...notes.map((n) => `Note by ${n.machine}/${n.agent}: ${n.note}`)].filter(Boolean).join('\n\n');
@@ -48,25 +48,28 @@ function recipients(config, targets) {
   });
 }
 
-export function buildServer({ config, store, machine }) {
+export function buildServer({ config, store, machine, client, logged = new Set(), onPending = () => {} }) {
   const isolated = !!config.machines[machine].isolated;
   const server = new McpServer({ name: 'context-bridge', version: '0.1.0' }, { instructions: INSTRUCTIONS });
 
   // Every call is logged, including refused ones. `detail` says what was touched, never file contents.
   const tool = (name, description, inputSchema, detail, fn, readOnlyHint = false) =>
-    server.registerTool(name, { description, inputSchema, annotations: { readOnlyHint, openWorldHint: false } }, async (args) => {
+    server.registerTool(name, { description, inputSchema, annotations: { readOnlyHint, openWorldHint: false } }, async (args, { requestId }) => {
+      const entry = { machine, agent: args.agent, action: name, detail: detail(args), client };
+      logged.add(requestId);
       try {
-        const text = fn(args);
-        store.log(machine, name, detail(args), true);
+        const result = fn(args);
+        const { text, item } = typeof result === 'string' ? { text: result } : result;
+        store.log({ ...entry, item });
         return { content: [{ type: 'text', text }] };
       } catch (e) {
-        store.log(machine, name, detail(args), false);
+        store.log({ ...entry, error: e.message });
         return { content: [{ type: 'text', text: e.message }], isError: true };
       }
     });
 
   tool('list_files', 'List files on the main PC that this machine may read. Leave path empty to list the shared folders.',
-    { path: z.string().optional().describe('e.g. "notes" or "notes/2026"') },
+    { path: z.string().optional().describe('e.g. "notes" or "notes/2026"'), agent: agentArg },
     (a) => a.path ?? '', ({ path }) => {
       const files = listFiles(config, machine, path);
       return files.length
@@ -75,7 +78,7 @@ export function buildServer({ config, store, machine }) {
     }, true);
 
   tool('read_file', 'Read a permitted text file from the main PC, or a handed-over document by its "document:<id>", with any notes other agents attached to it.',
-    { path: z.string(), offset: z.number().int().min(1).default(1).describe('First line'), limit: z.number().int().min(1).max(5000).default(2000) },
+    { path: z.string(), offset: z.number().int().min(1).default(1).describe('First line'), limit: z.number().int().min(1).max(5000).default(2000), agent: agentArg },
     (a) => a.path, ({ path, offset, limit }) => {
       const docId = /^document:(\d+)$/.exec(path)?.[1];
       let f;
@@ -123,7 +126,7 @@ export function buildServer({ config, store, machine }) {
     },
     (a) => `${a.title} -> ${a.to.join(', ')}`, (a) => {
       const id = store.add({ ...a, kind: 'finding', machine, to: recipients(config, a.to) });
-      return `Published finding ${id} to ${a.to.join(', ')}.`;
+      return { item: id, text: `Published finding ${id} to ${a.to.join(', ')}.` };
     });
 
   tool('hand_over', 'Hand documents to another machine or to all of them, with a note, and optionally point to a pushed Git branch. '
@@ -155,11 +158,11 @@ export function buildServer({ config, store, machine }) {
       }
       const pointer = git && `${git.repo} branch ${git.branch}${git.commit ? ` at ${git.commit}` : ''}`;
       const id = store.add({ kind: 'handover', machine, agent, title, body: note, to: dest, git: pointer, documents, tags });
-      return `Handover ${id} sent to ${to.join(', ')} with ${documents.length} document(s)${git ? ' and a git pointer' : ''}.`;
+      return { item: id, text: `Handover ${id} sent to ${to.join(', ')} with ${documents.length} document(s)${git ? ' and a git pointer' : ''}.` };
     });
 
   tool('search_findings', 'Search findings and handovers, including the text of handed-over documents, from every machine. Leave query empty for the most recent.',
-    { query: z.string().optional(), limit: z.number().int().min(1).max(50).default(10) },
+    { query: z.string().optional(), limit: z.number().int().min(1).max(50).default(10), agent: agentArg },
     (a) => a.query ?? '', ({ query, limit }) => {
       const rows = store.search({ query, machine, isolated, limit });
       return rows.length ? rows.map((r) => render(store, r, config.port)).join('\n\n---\n\n') : 'No matching findings.';
@@ -173,6 +176,7 @@ export function buildServer({ config, store, machine }) {
     (a) => `-> ${a.to}`, ({ to, text, reply_to, agent }) => {
       const parent = reply_to ? store.item(reply_to) : null;
       if (reply_to && (!parent || !store.canSee(reply_to, machine, isolated))) throw new Error(`No item ${reply_to} to reply to.`);
+      if (parent?.kind === 'private_question') throw new Error('Answer a private question with answer_private, so the person can approve it.');
       const dest = recipients(config, [to]);
       const target = dest[0].machine;
       if (config.machines[target]?.isolated && parent?.from_machine !== target) {
@@ -180,7 +184,7 @@ export function buildServer({ config, store, machine }) {
       }
       const title = text.split('\n')[0].slice(0, 120);
       const id = store.add({ kind: 'message', machine, agent, title, body: text, replyTo: reply_to, to: dest });
-      return `Sent message ${id} to ${to}.`;
+      return { item: id, text: `Sent message ${id} to ${to}.` };
     });
 
   tool('check_inbox', 'Get new findings, handovers and messages for this machine, newest first. Each is shown once per agent name.',
@@ -198,7 +202,19 @@ export function buildServer({ config, store, machine }) {
         kind: 'private_question', machine, agent, title: question.slice(0, 120),
         body: `${question}\n\nReason: ${reason}`, to: [{ machine: config.main, agent: '' }],
       });
-      return `Question ${id} is waiting for approval on ${config.main}. Carry on with other work and look for the reply in check_inbox.`;
+      return { item: id, text: `Question ${id} is waiting on ${config.main}. Carry on with other work and look for the reply in check_inbox.` };
+    });
+
+  tool('answer_private', `Propose an answer to a private question. Only for agents on ${config.main}. The hub holds it until the person approves it there.`,
+    { question: z.number().int().describe('Id of the private_question item'), answer: z.string().min(1).max(20_000), agent: agentArg },
+    (a) => `question ${a.question}`, ({ question, answer, agent }) => {
+      if (machine !== config.main) throw new Error(`Only an agent on ${config.main} can answer private questions.`);
+      if (store.item(question)?.kind !== 'private_question') throw new Error(`No private question ${question}.`);
+      const state = store.answerState(question);
+      if (state) throw new Error(`Question ${question} is already ${state.status}.`);
+      store.holdAnswer({ question, agent, answer });
+      onPending();
+      return { item: question, text: `The answer to question ${question} is held. Ask the person to type "approve ${question}" or "deny ${question}" in the hub window. You cannot approve it.` };
     });
 
   return server;

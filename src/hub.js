@@ -43,9 +43,11 @@ async function receiveDocument(req, store, machine, name) {
 }
 
 /** Text for a Claude Code hook: tells the running session that something new is waiting. */
-function hookReply(store, machine, isolated, input) {
-  const rows = store.notices({ machine, session: String(input.session_id ?? ''), isolated });
+function hookReply(store, machine, isolated, input, client) {
+  const session = String(input.session_id ?? '').slice(0, 100);
+  const rows = store.notices({ machine, session, isolated });
   if (!rows.length) return {};
+  store.log({ machine, action: 'notice', detail: `session ${session}: items ${rows.map((r) => r.id).join(', ')}`, client });
   const list = rows.slice(0, 5).map((r) => `- [${r.id}] ${r.kind} from ${r.from_machine}: ${r.title}`).join('\n');
   return {
     hookSpecificOutput: {
@@ -56,7 +58,7 @@ function hookReply(store, machine, isolated, input) {
   };
 }
 
-export async function startHub(home, { port } = {}) {
+export async function startHub(home, { port, onPending = () => {} } = {}) {
   const store = openStore(home);
   const listenPort = port ?? loadConfig(home).port;
 
@@ -68,7 +70,11 @@ export async function startHub(home, { port } = {}) {
       const url = new URL(req.url, 'http://localhost');
       const config = loadConfig(home);
       const machine = authenticate(config, req.headers.authorization);
-      if (!machine) return send(401, 'Unknown machine token');
+      const client = String(req.headers['user-agent'] ?? '').slice(0, 200) || null;
+      if (!machine) {
+        store.log({ action: 'connect', detail: url.pathname, error: 'Unknown machine token', client });
+        return send(401, 'Unknown machine token');
+      }
       const isolated = !!config.machines[machine].isolated;
 
       if (url.pathname === '/mcp') {
@@ -76,10 +82,19 @@ export async function startHub(home, { port } = {}) {
         let body;
         try { body = JSON.parse(await readBody(req)); } catch (e) { return send(e.status ?? 400, 'Bad request'); }
         // Stateless: a dropped tunnel or hub restart never leaves a stale session behind.
-        const mcp = buildServer({ config, store, machine });
+        const logged = new Set();
+        const mcp = buildServer({ config, store, machine, client, logged, onPending });
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
         res.on('close', () => { transport.close(); mcp.close(); });
         await mcp.connect(transport);
+        // Calls the MCP library rejects (bad input, unknown tool) never reach a tool, so record them here.
+        res.on('finish', () => {
+          for (const call of [body].flat()) {
+            if (call?.method !== 'tools/call' || logged.has(call.id)) continue;
+            store.log({ machine, agent: String(call.params?.arguments?.agent ?? 'default').slice(0, 60), action: String(call.params?.name).slice(0, 60),
+              error: 'Rejected before running: unknown tool or invalid input', client });
+          }
+        });
         return await transport.handleRequest(req, res, body);
       }
       if (url.pathname === '/files' && req.method === 'GET') {
@@ -87,11 +102,11 @@ export async function startHub(home, { port } = {}) {
         try {
           const f = resolveShared(config, machine, ref);
           if (!f.stat.isFile()) throw new Error('Not a file');
-          store.log(machine, 'download', f.ref, true);
+          store.log({ machine, action: 'download', detail: f.ref, client });
           res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': f.stat.size });
           return fs.createReadStream(f.real).on('error', () => res.destroy()).pipe(res);
         } catch (e) {
-          store.log(machine, 'download', ref, false);
+          store.log({ machine, action: 'download', detail: ref, error: e.message, client });
           return send(404, e.message);
         }
       }
@@ -101,16 +116,17 @@ export async function startHub(home, { port } = {}) {
         try {
           name = decodeURIComponent(docPath);
           const id = await receiveDocument(req, store, machine, name);
-          store.log(machine, 'upload', name, true);
+          store.log({ machine, action: 'upload', detail: `document ${id} ${name}`, client });
           return send(201, `Uploaded as document ${id}. Pass it to hand_over in "uploads".\n`);
         } catch (e) {
-          store.log(machine, 'upload', name, false);
+          store.log({ machine, action: 'upload', detail: name, error: e.message, client });
           return send(e.status ?? 400, `${e.message}\n`);
         }
       }
       if (docPath && req.method === 'GET') {
         const doc = /^\d+$/.test(docPath) ? store.document(Number(docPath), machine, isolated) : null;
-        store.log(machine, 'download', `document ${docPath}${doc ? ` ${doc.name}` : ''}`, !!doc);
+        const detail = `document ${docPath}${doc ? ` ${doc.name}` : ''}`;
+        store.log({ machine, action: 'download', detail, item: doc?.item, error: doc ? null : 'No such document', client });
         if (!doc) return send(404, 'No such document');
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': doc.bytes });
         return fs.createReadStream(doc.file).on('error', () => res.destroy()).pipe(res);
@@ -118,7 +134,7 @@ export async function startHub(home, { port } = {}) {
       if (url.pathname === '/hook' && req.method === 'POST') {
         let input;
         try { input = JSON.parse(await readBody(req)); } catch { return send(200, '{}', 'application/json'); }
-        return send(200, JSON.stringify(hookReply(store, machine, isolated, input)), 'application/json');
+        return send(200, JSON.stringify(hookReply(store, machine, isolated, input, client)), 'application/json');
       }
       return send(404, 'Not found');
     } catch (e) {
@@ -130,6 +146,24 @@ export async function startHub(home, { port } = {}) {
   await new Promise((resolve, reject) => server.once('error', reject).listen(listenPort, '127.0.0.1', resolve));
   return {
     port: server.address().port,
+    pending: () => store.pendingAnswers(),
+    /** Only the hub window calls this. No tool or HTTP route reaches it. */
+    decide(question, approve) {
+      const { main } = loadConfig(home);
+      const q = store.item(question);
+      const state = store.answerState(question);
+      if (q?.kind !== 'private_question' || (state && state.status !== 'pending') || (approve && !state)) {
+        throw new Error(`Question ${question} has nothing waiting for a decision.`);
+      }
+      store.closeQuestion(question, approve ? 'approved' : 'denied');
+      const text = approve ? state.answer : 'The person declined to share this.';
+      const item = store.add({
+        kind: 'message', machine: main, agent: state?.agent ?? 'default', replyTo: question, body: text,
+        title: approve ? `Answer to question ${question}` : `Question ${question} was declined`,
+        to: [{ machine: q.from_machine, agent: q.from_agent === 'default' ? '' : q.from_agent }],
+      });
+      store.log({ machine: main, agent: 'person', action: approve ? 'approve' : 'deny', detail: `question ${question}`, item });
+    },
     close: () => new Promise((resolve) => { server.close(() => { store.close(); resolve(); }); server.closeAllConnections(); }),
   };
 }
