@@ -132,7 +132,7 @@ This prints one JSON object per line, oldest first. It works while the hub is ru
 ```
 
 - `action` is the tool name, or `upload`, `download`, `notice` (a hook told a session about new items), `approve`, `deny`, or `connect` (an unknown token was refused; `machine` is null).
-- `item` is the id of what the call created or answered. A receiver's own `read_file`, `download` or `check_inbox` entry shows it asked. The log does not list which items an inbox check returned.
+- `item` is the id of what the call created or answered. A `check_inbox` entry that returned something has the detail `items 12, 11`, so sending and receiving can be matched by id.
 - `client` is the caller's user agent, as claimed by the caller. `agent` is also self-declared. `machine` is proven by the token.
 - Without `--after` you get the latest entries.
 

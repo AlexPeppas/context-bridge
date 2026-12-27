@@ -236,6 +236,10 @@ test('the log records every tool call, allowed or not, in a form a test can read
     ...tools.map((t) => ['devbox-1', 'auditor', t.name, t.name !== 'answer_private']),
     ['devbox-1', 'auditor', 'read_file', false], ['devbox-1', 'auditor', 'no_such_tool', false], [null, null, 'connect', false],
   ]);
-  assert.ok(rows.find((r) => r.action === 'hand_over').item > 0);
+  const handover = rows.find((r) => r.action === 'hand_over').item;
+  await call('main', 'check_inbox', { agent: 'receiver' });
+  const reader = openStore(home);
+  assert.match(reader.readLog({ limit: 1 })[0].detail, new RegExp(`^items .*\\b${handover}\\b`));
+  reader.close();
   assert.ok(rows.every((r) => r.allowed === (r.error === null) && Date.parse(r.at)));
 });

@@ -59,8 +59,8 @@ export function buildServer({ config, store, machine, client, logged = new Set()
       logged.add(requestId);
       try {
         const result = fn(args);
-        const { text, item } = typeof result === 'string' ? { text: result } : result;
-        store.log({ ...entry, item });
+        const { text, item, delivered } = typeof result === 'string' ? { text: result } : result;
+        store.log({ ...entry, item, detail: delivered ? `items ${delivered.join(', ')}` : entry.detail });
         return { content: [{ type: 'text', text }] };
       } catch (e) {
         store.log({ ...entry, error: e.message });
@@ -192,7 +192,10 @@ export function buildServer({ config, store, machine, client, logged = new Set()
     () => '', ({ agent, include_read }) => {
       const { items, more } = store.inbox({ machine, agent, isolated, includeRead: include_read });
       if (!items.length) return 'Nothing new.';
-      return items.map((r) => render(store, r, config.port)).join('\n\n---\n\n') + (more ? '\n\n[More waiting. Call check_inbox again.]' : '');
+      return {
+        delivered: items.map((r) => r.id),
+        text: items.map((r) => render(store, r, config.port)).join('\n\n---\n\n') + (more ? '\n\n[More waiting. Call check_inbox again.]' : ''),
+      };
     });
 
   tool('ask_private', `Ask a question about private files that are not shared with this machine. An agent on ${config.main} answers once the person approves; the answer arrives in your inbox.`,
