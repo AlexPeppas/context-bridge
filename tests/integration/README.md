@@ -9,6 +9,7 @@ Checks that context really moves between your main PC and your devboxes over a d
 - Install the bridge on the main PC and on two devboxes as described in [INSTALL.md](../../INSTALL.md). That also sets up the tunnel. A third box is optional.
 - One signed-in agent on each devbox: Claude Code on one, Copilot CLI on the other. Codex is not covered by the agent checks.
 - `git` on the devboxes, and a private scratch Git repository that both can push to. Without it, the Git checks are skipped.
+- Node.js 22.13 or later on the main PC, for this test kit only: `winget install OpenJS.NodeJS.LTS`.
 - Sleep turned off on the main PC.
 
 ## Set up once, on the main PC
