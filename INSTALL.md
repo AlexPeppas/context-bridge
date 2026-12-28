@@ -19,7 +19,7 @@ For people and for agents. Every command runs in PowerShell from the root of thi
 
 ## Main PC
 
-Needs Node.js 22.13 or later. The installer adds the `devtunnel` command with winget if it is missing.
+Needs Windows on x64 (or Arm, which runs x64 programs), and Git. The installer fetches the bridge program from the `bin` branch of this repository with the same GitHub sign-in as the clone, and adds the `devtunnel` command with winget if it is missing.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1 main
@@ -30,15 +30,15 @@ It creates the bridge in `~\.context-bridge`, makes a private dev tunnel, opens 
 Then, for each devbox:
 
 ```powershell
-node bridge.mjs invite devbox-1
-node bridge.mjs share notes "$HOME\bridge-test" --machines devbox-1
+.\bridge invite devbox-1
+.\bridge share notes "$HOME\bridge-test" --machines devbox-1
 ```
 
 `invite` prints text to paste to an agent on that devbox. Start by sharing a test folder. Add `--isolated` to `invite` for an experiment that must not receive findings from other machines.
 
 ## Devbox
 
-Needs Claude Code, Copilot CLI or Codex already installed. Node.js is not needed.
+Needs Claude Code, Copilot CLI or Codex already installed. The bridge program is not needed here.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1 devbox -Invite <invite>
@@ -51,13 +51,13 @@ It connects to the main PC through the tunnel, trades the invite for this devbox
 - **Claude Code:** a user-level MCP server named `context-bridge`, and three hooks in `settings.json` that announce new items. The previous file is kept as `settings.json.before-context-bridge`. The hooks send the hub each hook event, including tool output; the hub uses only the session id and event name and stores neither prompts nor tool output.
 - **Copilot CLI:** a user-level MCP server named `context-bridge`.
 - **Codex:** a `[mcp_servers.context-bridge]` section in `config.toml`.
-- **`~\.context-bridge`:** settings and this machine's token. On the main PC it also holds the findings, documents and log.
+- **`~\.context-bridge`:** settings and this machine's token. On the main PC it also holds the bridge program, findings, documents and log.
 
-The token is stored in plain text in each of those places. `node bridge.mjs remove-machine <name>` on the main PC revokes it at once.
+The token is stored in plain text in each of those places. `.\bridge remove-machine <name>` on the main PC revokes it at once.
 
 ## Check it
 
-On the main PC, `node bridge.mjs status` lists the machines and `node bridge.mjs log` shows their calls. Ask the devbox's agent: "Use the context bridge to list the files my main PC shares with you."
+On the main PC, `.\bridge status` lists the machines and `.\bridge log` shows their calls. Ask the devbox's agent: "Use the context bridge to list the files my main PC shares with you."
 
 ## After a reboot
 
@@ -67,8 +67,9 @@ Run `powershell -ExecutionPolicy Bypass -File .\start.ps1` on that machine. Dev 
 
 - **The main PC did not answer:** check that it is awake, that the hub and tunnel windows are open, and that both machines use the same Dev Tunnels account.
 - **Calls go to a company proxy:** if `HTTP_PROXY` is set, also set `NO_PROXY` to include `127.0.0.1,localhost`.
+- **The PC blocks the bridge program:** it is not signed, so a company policy such as App Control, AppLocker or an antivirus rule may stop it. Ask whether it can be allowed. Do not try to get around the policy. The last JavaScript version runs on Node.js instead: `git checkout v0.4.2`, then follow its INSTALL.md. Both versions use the same data.
 - **Port 8787 is taken:** on the main PC, install with `-Port <other>` the first time. Invites carry the port.
 
 ## Other systems or harnesses
 
-`node bridge.mjs add-machine <name> --json` prints a token directly. Any MCP client that supports HTTP servers can then use `http://127.0.0.1:8787/mcp` with the header `Authorization: Bearer <token>`, once `devtunnel connect <tunnel>` is running there.
+`.\bridge add-machine <name> --json` prints a token directly. Any MCP client that supports HTTP servers can then use `http://127.0.0.1:8787/mcp` with the header `Authorization: Bearer <token>`, once `devtunnel connect <tunnel>` is running there.

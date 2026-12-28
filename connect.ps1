@@ -1,5 +1,5 @@
-# Generated from src/setup-script.js by "npm run build". Do not edit.
 # Connects Claude Code, Copilot CLI and Codex on this machine to the hub. install.ps1 calls this.
+# The bridge program also embeds this file: "bridge add-machine" writes a copy with the param line filled in.
 param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Token, [Parameter(Mandatory)][int]$Port)
 $ErrorActionPreference = 'Stop'
 

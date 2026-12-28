@@ -3,7 +3,7 @@
 # Each box gets its own network and host name; a small forwarder plays the dev tunnel, so
 # 127.0.0.1:8787 inside a box reaches the hub only through it. The real CLIs run, with
 # scripted-model.mjs in place of a model.
-# Usage: dry-run.sh <bridge.mjs> [two|three] [cli|lying]
+# Usage: dry-run.sh <bridge program> [two|three] [cli|lying]
 # INSTALLED=1 starts from boxes that already have a normal bridge.
 # KEEP_FIRST=1 leaves the boxes connected after the first of RUNS=2, as an interrupted run would.
 # Its own network, so several dry runs can go at once.
@@ -48,9 +48,9 @@ for b in "${boxes[@]}"; do
 done
 if [ -n "${INSTALLED:-}" ]; then
   export CONTEXT_BRIDGE_HOME=$tmp/normal
-  node "$bridge" init >/dev/null
+  "$bridge" init >/dev/null
   for b in "${boxes[@]}"; do
-    node "$bridge" add-machine "$b" >/dev/null
+    "$bridge" add-machine "$b" >/dev/null
     HOME=$tmp/$b/home PATH=$tmp/bin:$PATH pwsh -NoProfile -File "$tmp/normal/setup/$b.ps1" >"$tmp/$b.install.log" 2>&1
     echo '{"tunnel":"t","port":8787}' >"$tmp/$b/home/.context-bridge/devbox.json"
   done

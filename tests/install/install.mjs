@@ -17,10 +17,28 @@ const bin = path.join(tmp, 'bin');
 const calls = path.join(tmp, 'calls.txt');
 const signedIn = path.join(tmp, 'signed-in');
 fs.mkdirSync(bin);
+
+// A stand-in for GitHub: the scripts on main, and the program on the "bin" branch, where CI puts it.
+const program = isWindows ? 'bridge.exe' : 'bridge';
+const asset = { win32: 'bridge-windows-x64.exe', darwin: 'bridge-macos-arm64' }[process.platform] ?? 'bridge-linux-x64';
+const built = process.argv[2] ?? path.join(repo, 'target', 'release', program);
+const origin = path.join(tmp, 'origin');
 // The space in the path is deliberate.
 const app = path.join(tmp, 'context bridge');
-fs.mkdirSync(app);
-for (const f of ['bridge.mjs', 'install.ps1', 'start.ps1', 'connect.ps1']) fs.copyFileSync(path.join(repo, f), path.join(app, f));
+const git = (...args) => {
+  const r = spawnSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: tmp, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+};
+function commit(files) {
+  for (const [name, from] of files) fs.copyFileSync(from, path.join(origin, name));
+  git('-C', origin, 'add', '--all');
+  git('-C', origin, 'commit', '--quiet', '-m', 'test');
+}
+git('init', '--quiet', '-b', 'main', origin);
+commit(['.gitattributes', 'Cargo.toml', 'install.ps1', 'start.ps1', 'connect.ps1'].map((f) => [f, path.join(repo, f)]));
+git('clone', '--quiet', origin, app);
+git('-C', origin, 'checkout', '--quiet', '--orphan', 'bin');
+git('-C', origin, 'rm', '--quiet', '-rf', '.');
 
 const fake = path.join(tmp, 'fake.cjs');
 fs.writeFileSync(fake, `
@@ -45,7 +63,8 @@ for (const name of ['devtunnel', 'claude', 'copilot', 'codex']) {
 }
 
 const sys = process.env.SystemRoot;
-const PATH = [bin, path.dirname(process.execPath), ...(isWindows ? [`${sys}\\System32`, `${sys}\\System32\\WindowsPowerShell\\v1.0`] : ['/usr/bin', '/bin'])].join(path.delimiter);
+const find = (name) => path.dirname(spawnSync(isWindows ? 'where.exe' : 'which', [name], { encoding: 'utf8' }).stdout.split(/\r?\n/)[0]);
+const PATH = [bin, path.dirname(process.execPath), find('git'), ...(isWindows ? [`${sys}\\System32`, `${sys}\\System32\\WindowsPowerShell\\v1.0`] : ['/usr/bin', '/bin'])].join(path.delimiter);
 const shell = isWindows ? 'powershell.exe' : spawnSync('which', ['pwsh'], { encoding: 'utf8' }).stdout.trim();
 if (!shell) { console.log('SKIPPED: needs PowerShell.'); process.exit(0); }
 
@@ -65,7 +84,7 @@ function machine(name) {
     home, ps, file: (...p) => path.join(home, '.context-bridge', ...p),
     install: (...args) => ps('-File', path.join(app, 'install.ps1'), ...args),
     bridge: (...args) => {
-      const r = spawnSync(process.execPath, [path.join(app, 'bridge.mjs'), ...args], { env, encoding: 'utf8' });
+      const r = spawnSync(path.join(home, '.context-bridge', 'bin', program), args, { env, encoding: 'utf8' });
       assert.equal(r.status, 0, r.stderr);
       return r.stdout;
     },
@@ -79,7 +98,20 @@ const main = machine('main'), box = machine('box');
 const step = (text) => console.log(`PASS  ${text}`);
 
 try {
+  commit([['readme.txt', path.join(repo, '.gitattributes')]]);
   let r = main.install('main', '-Port', String(port));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Could not fetch the bridge program/);
+  fs.writeFileSync(path.join(app, 'Cargo.toml'), 'version = "0.0.1"\n');
+  commit([[asset, built]]);
+  r = main.install('main', '-Port', String(port));
+  assert.equal(r.code, 3, r.out);
+  assert.match(r.out, /ACTION NEEDED[\s\S]*0\.0\.1 is not published/);
+  assert.ok(!fs.existsSync(main.file('bin', program)));
+  fs.copyFileSync(path.join(repo, 'Cargo.toml'), path.join(app, 'Cargo.toml'));
+  step('The installer refuses to use a missing program or one that does not match the clone');
+
+  r = main.install('main', '-Port', String(port));
   assert.equal(r.code, 3, r.out);
   assert.match(r.out, /ACTION NEEDED[\s\S]*devtunnel user login/);
   step('Without a Dev Tunnels sign-in, the installer stops and says what the person must do');
@@ -103,6 +135,17 @@ try {
   assert.equal(said().filter((c) => c[1] === 'create').length, 1, 'a second tunnel was created');
   assert.equal(said().filter((c) => c[1] === 'host').length, 1, 'a second tunnel host was started');
   step('Running it again changes nothing');
+
+  const pid = () => fs.readFileSync(main.file('hub.pid'), 'utf8');
+  const before = pid();
+  // Another program in its place stands for an older version, while the hub still runs from the renamed one.
+  fs.renameSync(main.file('bin', program), main.file('bin', 'running'));
+  fs.copyFileSync(process.execPath, main.file('bin', program));
+  r = main.install('main');
+  assert.equal(r.code, 0, r.out);
+  assert.notEqual(pid(), before, 'the hub was not restarted');
+  assert.equal(token(main), mainToken);
+  step('A new version replaces the program and restarts the hub');
 
   const { invite, command } = JSON.parse(main.bridge('invite', 'devbox-1', '--json'));
   assert.ok(command.endsWith(`devbox -Invite ${invite}`));

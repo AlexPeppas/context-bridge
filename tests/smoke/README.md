@@ -32,7 +32,7 @@ In the agent check, one agent runs as devbox-1 and a second as devbox-2. A rando
 
 ## Options
 
-- `--bridge <path>`: test another `bridge.mjs`
+- `--bridge <path>`: test another bridge program. Without it, the test uses `target/release` or else the installed program
 - `--keep`: keep the temporary files, which include the test hub's tokens
 
 `lib.mjs` holds the reusable parts: an MCP client for one machine, a reader for the hub's records, and a runner for live agents.

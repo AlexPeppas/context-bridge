@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Smoke test for the context bridge, on one machine. No devbox or dev tunnel needed.
 //
-//   node smoke.mjs [--bridge <bridge.mjs>] [--agent claude,copilot] [--keep]
+//   node smoke.mjs [--bridge <program>] [--agent claude,copilot] [--keep]
 //
-// It runs the real bridge.mjs in a temporary home on a free port, so an installed bridge is not touched.
+// It runs the real bridge program in a temporary home on a free port, so an installed bridge is not touched.
 // Checks rely on what the hub recorded (access log, database, file hashes) and on random values made for
 // this run. Nothing an agent says counts as proof.
 import assert from 'node:assert/strict';
@@ -19,12 +19,14 @@ import { agents, Evidence, findCommand, isWindows, Machine, runAgent, sha256, sl
 
 const { values: opt } = parseArgs({ options: { bridge: { type: 'string' }, agent: { type: 'string' }, keep: { type: 'boolean' } } });
 const here = path.dirname(fileURLToPath(import.meta.url));
+const program = isWindows ? 'bridge.exe' : 'bridge';
+// A build of this repository, or else the installed program.
 const bridge = opt.bridge ? path.resolve(opt.bridge)
-  : [process.cwd(), path.join(here, '..', '..'), path.join(here, '..'), here].map((d) => path.join(d, 'bridge.mjs')).find((f) => fs.existsSync(f));
+  : [path.join(here, '..', '..', 'target', 'release'), path.join(os.homedir(), '.context-bridge', 'bin')].map((d) => path.join(d, program)).find((f) => fs.existsSync(f));
 const wanted = (opt.agent ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const unknown = wanted.find((a) => !Object.hasOwn(agents, a));
 if (!bridge || !fs.existsSync(bridge) || unknown) {
-  console.error(unknown ? `Unknown agent "${unknown}". Use: ${Object.keys(agents).join(', ')}.` : 'bridge.mjs not found. Pass --bridge <path to bridge.mjs>.');
+  console.error(unknown ? `Unknown agent "${unknown}". Use: ${Object.keys(agents).join(', ')}.` : `The bridge program was not found. Install it, or pass --bridge <path to ${program}>.`);
   process.exit(2);
 }
 
@@ -39,7 +41,7 @@ const curl = isWindows ? 'curl.exe' : 'curl';
 // ---- Hub process, driven through the same commands the README gives ----
 
 function cli(...args) {
-  const r = spawnSync(process.execPath, [bridge, ...args], { env, encoding: 'utf8', timeout: 30_000 });
+  const r = spawnSync(bridge, args, { env, encoding: 'utf8', timeout: 30_000 });
   if (r.status !== 0) throw new Error(`bridge ${args.join(' ')} failed: ${r.stderr || r.error?.message}`);
   return r.stdout;
 }
@@ -53,7 +55,7 @@ const freePort = () => new Promise((resolve, reject) => {
 });
 let hub, hubOutput = '';
 async function startHub() {
-  hub = spawn(process.execPath, [bridge, 'hub'], { env, windowsHide: true });
+  hub = spawn(bridge, ['hub'], { env, windowsHide: true });
   for (const s of [hub.stdout, hub.stderr]) s.on('data', (d) => { hubOutput += d; });
   for (let i = 0; i < 100; i++) {
     if (hub.exitCode !== null) break;

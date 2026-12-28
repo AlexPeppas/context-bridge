@@ -9,38 +9,83 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          # The older Ubuntu lets the program run on older Linux systems too.
+          - { os: ubuntu-22.04, program: bridge, asset: bridge-linux-x64 }
+          - { os: windows-latest, program: bridge.exe, asset: bridge-windows-x64.exe }
+          - { os: macos-latest, program: bridge, asset: bridge-macos-arm64 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: npm ci
-      - run: npm test
-      - run: node tests/smoke/smoke.mjs
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ matrix.os }}-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+      - run: cargo build --release --locked
+      - run: cargo test --locked
+      - run: cargo clippy --all-targets --locked -- -D warnings
         if: ${{ !cancelled() }}
-      - run: npm run test:install
+      - run: node tests/smoke/smoke.mjs --bridge target/release/${{ matrix.program }}
         if: ${{ !cancelled() }}
-      - name: Built files are up to date
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: npm run build && git diff --exit-code
+      - run: node tests/install/install.mjs
+        if: ${{ !cancelled() }}
       - name: Every script parses in Windows PowerShell 5.1
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: powershell
         run: |
           $bad = 0
-          foreach ($f in Get-ChildItem -Recurse -Filter *.ps1 | Where-Object { $_.FullName -notmatch 'node_modules' }) {
+          foreach ($f in Get-ChildItem -Recurse -Filter *.ps1 | Where-Object { $_.FullName -notmatch '\\target\\' }) {
             $errors = $null
             [Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors) | Out-Null
             Write-Host "$($f.Name): $($errors.Count) errors"
             $errors | ForEach-Object { Write-Host "  line $($_.Extent.StartLineNumber): $($_.Message)"; $bad++ }
           }
           exit $bad
-      - name: The real devtunnel command behaves as install.ps1 expects when signed out
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        shell: powershell
+      - run: mv target/release/${{ matrix.program }} ${{ matrix.asset }}
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          retention-days: 3
+
+  # Installers fetch the programs from this branch, because Git's own sign-in is all it takes in a private repository.
+  # It always holds one commit, so clones stay small.
+  publish:
+    needs: test
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rust') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: out
+          merge-multiple: true
+      - run: |
+          cp .gitattributes out/
+          cd out
+          git init --quiet -b bin
+          git add --all
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit --quiet -m "Programs built from $GITHUB_SHA"
+          git -c http.extraheader="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" bin
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # The real thing: a fresh clone, the published program, and the real devtunnel command, signed out.
+  published:
+    needs: publish
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - shell: powershell
         run: |
           Invoke-WebRequest -UseBasicParsing https://aka.ms/TunnelsCliDownload/win-x64 -OutFile "$env:RUNNER_TEMP\devtunnel.exe"
           $env:Path = "$env:RUNNER_TEMP;$env:Path"
@@ -48,4 +93,5 @@ jobs:
           $out = powershell -ExecutionPolicy Bypass -File .\install.ps1 main | Out-String
           Write-Host $out
           if ($LASTEXITCODE -ne 3 -or $out -notmatch 'devtunnel user login') { throw "Expected a sign-in request, got exit code $LASTEXITCODE" }
+          .\bridge --version
           exit 0

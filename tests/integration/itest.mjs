@@ -31,7 +31,7 @@ const HELP = `Context bridge integration test. Run on the main PC.
         [--isolated devbox-3]    a separate devbox for the isolation test
                                  (otherwise the last box also plays that part)
         [--repo <url>]           scratch Git repository both boxes can push to
-        [--bridge <path>]        bridge.mjs, if it is not found by itself
+        [--bridge <path>]        the bridge program, if it is not found by itself
         [--port <n>] [--force]   --force replaces an earlier setup
   run   [--timeout 60]           each time: starts the test hub, waits, writes the report
 
@@ -48,15 +48,16 @@ const { positionals: [command], values } = parseArgs({
 
 function findBridge() {
   if (values.bridge) return path.resolve(values.bridge);
-  const up = [here, path.dirname(here), path.dirname(path.dirname(here))];
-  const found = up.flatMap((d) => ['bridge.mjs', 'context-bridge/bridge.mjs', 'context-bridge/context-bridge/bridge.mjs'].map((f) => path.join(d, f)))
-    .find((f) => fs.existsSync(f));
-  if (!found) throw new Error('bridge.mjs not found. Unzip the context bridge next to this folder, or pass --bridge <path>.');
+  const program = process.platform === 'win32' ? 'bridge.exe' : 'bridge';
+  // The installed program, or else a build of this repository.
+  const found = [path.join(os.homedir(), '.context-bridge', 'bin'), path.join(here, '..', '..', 'target', 'release')]
+    .map((d) => path.join(d, program)).find((f) => fs.existsSync(f));
+  if (!found) throw new Error('The bridge program was not found. Run install.ps1 main first, or pass --bridge <path>.');
   return found;
 }
 
 function bridge(file, ...args) {
-  const r = spawnSync(process.execPath, [file, ...args], { env: { ...process.env, CONTEXT_BRIDGE_HOME: hubHome }, encoding: 'utf8' });
+  const r = spawnSync(file, args, { env: { ...process.env, CONTEXT_BRIDGE_HOME: hubHome }, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`bridge ${args[0]} failed: ${r.stderr || r.stdout}`);
   return r.stdout;
 }
@@ -73,7 +74,7 @@ function machine(file, ...args) {
 function installed(file) {
   const env = { ...process.env };
   delete env.CONTEXT_BRIDGE_HOME;
-  const r = spawnSync(process.execPath, [file, 'status', '--json'], { env, encoding: 'utf8' });
+  const r = spawnSync(file, ['status', '--json'], { env, encoding: 'utf8' });
   try { return JSON.parse(r.stdout); } catch { return {}; }
 }
 
@@ -172,7 +173,7 @@ async function run() {
   fs.writeFileSync(path.join(home, 'files', isolated.name, 'run.json'), JSON.stringify({ run: id, waitMinutes: minutes / 2 }));
   const isolatedAnswer = hex(16);
 
-  const hub = spawn(process.execPath, [state.bridge, 'hub'], { env: { ...process.env, CONTEXT_BRIDGE_HOME: hubHome }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const hub = spawn(state.bridge, ['hub'], { env: { ...process.env, CONTEXT_BRIDGE_HOME: hubHome }, stdio: ['pipe', 'pipe', 'pipe'] });
   let hubOut = '', hubGone = false, stop = false;
   for (const s of [hub.stdout, hub.stderr]) s.on('data', (d) => { hubOut += d; });
   hub.on('exit', () => { hubGone = true; });
@@ -266,7 +267,7 @@ function writeReport({ checks, id, runDir, state, log }) {
   const cell = (s) => String(s).replaceAll('|', '\\|').replace(/\s+/g, ' ');
   const md = [`# Context bridge integration test ${id}`, '', `**${head}**`, '',
     `- When: ${new Date().toISOString()}`, `- Boxes: ${state.boxes.map((b) => `${b.name} (${b.harness})`).join(', ')}; isolated: ${state.isolated.name} on ${state.isolated.host}`,
-    `- bridge.mjs SHA-256: ${sha(fs.readFileSync(state.bridge))}`, '',
+    `- Bridge program SHA-256: ${sha(fs.readFileSync(state.bridge))}`, '',
     '| Result | Area | Check | Evidence |', '|---|---|---|---|',
     ...checks.map((c) => `| ${c.status} | ${cell(c.group)} | ${cell(c.title)} | ${cell(c.evidence)} |`), '',
     '## Hub access log', '', '| Time | Machine/agent | Action | Detail | Allowed |', '|---|---|---|---|---|',

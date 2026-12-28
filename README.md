@@ -13,12 +13,12 @@ The tunnel stays private to your account, and each machine also has its own toke
 
 ## Install
 
-Clone this repository on the main PC and on each devbox, then run one command on each. [INSTALL.md](INSTALL.md) has the details, and is written so that an agent can follow it.
+Clone this repository on the main PC and on each devbox, then run one command on each. The main PC gets a single program, built from this source by GitHub; devboxes need no program at all. [INSTALL.md](INSTALL.md) has the details, and is written so that an agent can follow it.
 
 ```powershell
 # Main PC
 powershell -ExecutionPolicy Bypass -File .\install.ps1 main
-node bridge.mjs invite devbox-1
+.\bridge invite devbox-1
 
 # Devbox, using the invite printed above
 powershell -ExecutionPolicy Bypass -File .\install.ps1 devbox -Invite <invite>
@@ -31,13 +31,13 @@ This connects Claude Code, Copilot CLI and Codex, whichever are on that machine.
 1. On devbox-1: "Use the context bridge to read the test file on my main PC, add a note to it, and broadcast a finding about it."
 2. On devbox-2, in a different harness if you can: "Anything new from my other machines?"
 
-`node bridge.mjs log` on the main PC shows every read, note and message, including refused ones.
+`.\bridge log` on the main PC shows every read, note and message, including refused ones.
 
 To hand something over, on devbox-1: "Push this branch, then hand over plan.docx and a short handover note to devbox-2, pointing at the branch." On devbox-2: "Pick up the handover from devbox-1 and save its documents here."
 
 ## Update
 
-On the main PC, run `git pull`, close the hub window, and run `start.ps1`. Machines, shares and findings are kept. On a devbox, run `git pull` and `install.ps1 devbox` (no invite needed), then restart open agent sessions.
+On the main PC, run `git pull` and `install.ps1 main`. It replaces the program and restarts the hub. Machines, shares and findings are kept, also when coming from the JavaScript version (0.4.2 or earlier). On a devbox, run `git pull` and `install.ps1 devbox` (no invite needed), then restart open agent sessions.
 
 ## Approve private answers
 
@@ -87,7 +87,7 @@ Files move over plain HTTP on the same address, with the same `Authorization: Be
 ## Check what happened
 
 ```powershell
-node bridge.mjs log --json --after 0 --limit 1000
+.\bridge log --json --after 0 --limit 1000
 ```
 
 This prints one JSON object per line, oldest first. It works while the hub is running:
@@ -117,13 +117,19 @@ For scripted tests: set `CONTEXT_BRIDGE_HOME` to an empty folder and use `init -
 
 ## Develop
 
-`npm install`, then:
+Needs [Rust](https://rustup.rs). The three test kits are separate scripts that also need Node.js 22.13 or later.
 
 | Command | Does |
 |---|---|
-| `npm run build` | Writes `bridge.mjs` and `connect.ps1`. Commit both, because installs run them without npm. |
-| `npm test` | Unit tests |
-| `npm run smoke` | Whole bridge on one machine, as a separate process ([more](tests/smoke/README.md)) |
-| `npm run test:install` | Both installers, with stand-ins for the tunnel and agents |
+| `cargo build --release` | Builds the program, `target/release/bridge` |
+| `cargo test` | Unit tests |
+| `node tests/smoke/smoke.mjs` | Whole bridge on one machine, as a separate process ([more](tests/smoke/README.md)) |
+| `node tests/install/install.mjs` | Both installers, with stand-ins for GitHub, the tunnel and the agents |
+
+After every push to `main` that passes the tests, GitHub Actions puts the programs for Windows (x64), Linux (x64) and macOS (Apple silicon) on the `bin` branch, where `install.ps1` fetches them. It compares version numbers, so raise `version` in `Cargo.toml` with every change to the program.
+
+On Linux and macOS the program works, but the installer is only tested for Windows main PCs. There, build it, then use `bridge init`, `bridge hub`, `bridge set-tunnel` and `devtunnel host` by hand.
+
+The last JavaScript version is the tag `v0.4.2`. It uses the same data folder, so you can go back to it.
 
 [tests/integration](tests/integration/README.md) checks a main PC with real devboxes.

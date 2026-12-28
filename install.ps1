@@ -13,6 +13,7 @@ $ErrorActionPreference = 'Stop'
 $onWindows = $env:OS -eq 'Windows_NT'
 $home_ = Join-Path $HOME '.context-bridge'
 $curl = if ($onWindows) { 'curl.exe' } else { 'curl' }
+$bridge = Join-Path (Join-Path $home_ 'bin') $(if ($onWindows) { 'bridge.exe' } else { 'bridge' })
 $self = 'powershell -ExecutionPolicy Bypass -File .\install.ps1 ' + $Role
 
 function Stop-ForPerson([string]$text) {
@@ -28,9 +29,46 @@ function Invoke-Tool([string]$program, [string[]]$arguments) {
 }
 
 function Invoke-Bridge([string[]]$arguments) {
-  $r = Invoke-Tool 'node' (@((Join-Path $PSScriptRoot 'bridge.mjs')) + $arguments)
+  $r = Invoke-Tool $bridge $arguments
   if ($r.Code) { throw "bridge $($arguments[0]) failed: $($r.Text)" }
   return $r.Text
+}
+
+function Test-Version([string]$program, [string]$version) {
+  if (-not (Test-Path $program)) { return $false }
+  try { $r = Invoke-Tool $program @('--version') } catch { $r = [pscustomobject]@{ Text = "$_"; Code = 1 } }
+  if ($r.Code) {
+    Stop-ForPerson "This PC did not let the bridge program run: $program`nIt is not signed, so a company policy may block it. Ask whether it can be allowed. INSTALL.md says what to do otherwise.`n$($r.Text)"
+  }
+  return $r.Text -eq "bridge $version"
+}
+
+# Puts the program that matches this clone in place. GitHub builds it from the main branch and keeps it on the
+# "bin" branch, so Git's own sign-in is enough to fetch it. Returns whether the program changed.
+function Install-Bridge {
+  $version = [regex]::Match([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Cargo.toml')), '(?m)^version = "([^"]+)"').Groups[1].Value
+  if (Test-Version $bridge $version) { return $false }
+  $dir = Split-Path $bridge
+  New-Item -ItemType Directory -Force $dir | Out-Null
+  $asset = if ($onWindows) { 'bridge-windows-x64.exe' } elseif ($IsMacOS) { 'bridge-macos-arm64' } else { 'bridge-linux-x64' }
+  $zip, $new = (Join-Path $dir 'new.zip'), (Join-Path $dir $asset)
+  $r = Invoke-Tool 'git' @('-C', $PSScriptRoot, 'fetch', '--quiet', '--depth', '1', 'origin', 'bin')
+  if (-not $r.Code) { $r = Invoke-Tool 'git' @('-C', $PSScriptRoot, 'archive', '--format=zip', '-o', $zip, 'FETCH_HEAD', $asset) }
+  if ($r.Code) { throw "Could not fetch the bridge program: $($r.Text)" }
+  Remove-Item $new -ErrorAction SilentlyContinue
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dir)
+  Remove-Item $zip
+  if (-not $onWindows) { chmod +x $new }
+  if (-not (Test-Version $new $version)) {
+    Remove-Item $new
+    Stop-ForPerson "The program for version $version is not published. Run `"git pull`" here. If that changes nothing, GitHub may still be building it: wait 10 minutes. Then run this again:`n  $self"
+  }
+  # Windows cannot overwrite a running program, but it can rename one.
+  if (Test-Path $bridge) { Move-Item $bridge "$bridge.old" -Force }
+  Move-Item $new $bridge
+  Write-Host "Bridge program $version installed."
+  return $true
 }
 
 function Update-Path {
@@ -76,11 +114,8 @@ function Wait-Hub([string]$otherwise) {
 }
 
 if ($Role -eq 'main') {
-  $node = if (Get-Command node -ErrorAction SilentlyContinue) { (Invoke-Tool 'node' @('--version')).Text -replace '^v' } else { $null }
-  if (-not $node -or [version]($node -replace '-.*') -lt [version]'22.13') {
-    Stop-ForPerson "Install Node.js 22.13 or later, open a new terminal, and run this again:`n  winget install OpenJS.NodeJS.LTS`nFound: $(if ($node) { $node } else { 'none' })"
-  }
   if (Test-Path (Join-Path $home_ 'devbox.json')) { throw "This machine is set up as a devbox ($home_\devbox.json). Remove that file to make it the main PC." }
+  $changed = Install-Bridge
   Install-DevTunnel
 
   if (-not (Test-Path (Join-Path $home_ 'config.json'))) {
@@ -105,8 +140,8 @@ if ($Role -eq 'main') {
     Write-Host "Private tunnel created: $tunnel"
   }
 
-  & (Join-Path $PSScriptRoot 'start.ps1')
-  Wait-Hub 'The hub did not start. Run "node bridge.mjs hub" to see why.'
+  & (Join-Path $PSScriptRoot 'start.ps1') -RestartHub:$changed
+  Wait-Hub 'The hub did not start. Run ".\bridge hub" to see why.'
 
   $token = $null
   if (Test-Joined) { $token = [regex]::Match([IO.File]::ReadAllText((Join-Path $home_ 'curl.txt')), 'Bearer ([^"\s]+)').Groups[1].Value }
@@ -115,8 +150,8 @@ if ($Role -eq 'main') {
   & (Join-Path $PSScriptRoot 'connect.ps1') -Name $status.main -Token $token -Port $Port
 
   Write-Host "`nREADY: the main PC is set up. Keep the hub and tunnel windows open."
-  Write-Host 'Next, make an invite for each devbox:  node bridge.mjs invite devbox-1'
-  Write-Host 'Share a folder with it:                node bridge.mjs share notes <folder> --machines devbox-1'
+  Write-Host 'Next, make an invite for each devbox:  .\bridge invite devbox-1'
+  Write-Host 'Share a folder with it:                .\bridge share notes <folder> --machines devbox-1'
   exit 0
 }
 
@@ -130,7 +165,7 @@ if ($Invite) {
   $saved = [IO.File]::ReadAllText($settings) | ConvertFrom-Json
   $tunnel, $Port = $saved.tunnel, [int]$saved.port
 } else {
-  Stop-ForPerson 'Run "node bridge.mjs invite <name>" on the main PC and use the command it prints.'
+  Stop-ForPerson 'Run ".\bridge invite <name>" on the main PC and use the command it prints.'
 }
 Install-DevTunnel
 
@@ -146,9 +181,9 @@ if ((Test-Joined) -and (Test-Path $nameFile)) {
   $name = [IO.File]::ReadAllText($nameFile).Trim()
   $token = [regex]::Match([IO.File]::ReadAllText((Join-Path $home_ 'curl.txt')), 'Bearer ([^"\s]+)').Groups[1].Value
 } else {
-  if (-not $Invite) { Stop-ForPerson 'This devbox no longer has access. Run "node bridge.mjs invite <name>" on the main PC and use the command it prints.' }
+  if (-not $Invite) { Stop-ForPerson 'This devbox no longer has access. Run ".\bridge invite <name>" on the main PC and use the command it prints.' }
   $r = Invoke-Tool $curl @('-s', '-S', '-m', '15', '--noproxy', '127.0.0.1', '--fail-with-body', '-d', $code, "http://127.0.0.1:$Port/join")
-  if ($r.Code) { Stop-ForPerson "The main PC did not accept the invite. $($r.Text)`nRun `"node bridge.mjs invite <name>`" there and use the command it prints." }
+  if ($r.Code) { Stop-ForPerson "The main PC did not accept the invite. $($r.Text)`nRun `".\bridge invite <name>`" there and use the command it prints." }
   $joined = $r.Text | ConvertFrom-Json
   $name, $token = $joined.machine, $joined.token
   [IO.File]::WriteAllText($nameFile, $name)
