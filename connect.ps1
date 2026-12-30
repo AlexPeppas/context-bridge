@@ -10,14 +10,20 @@ $curlFile = Join-Path $dir 'curl.txt'
 # WriteAllText avoids the byte order mark that Windows PowerShell adds.
 [IO.File]::WriteAllText($curlFile, "header = `"Authorization: Bearer $token`"`nsilent`nnoproxy = `"127.0.0.1`"`n")
 
+# Some versions of these commands print the header they were given, so their output is shown only on failure, without the token.
+function Add-Server([string]$program, [string[]]$arguments) {
+  $ErrorActionPreference = 'Continue'
+  $text = (& $program @arguments 2>&1 | ForEach-Object { "$_" }) -join "`n"
+  if ($LASTEXITCODE) { throw "$program mcp add failed: $($text.Replace($token, '<token>'))" }
+}
+
 $found = $false
 if (Get-Command claude -ErrorAction SilentlyContinue) {
   $found = $true
   $ErrorActionPreference = 'Continue'
   claude mcp remove --scope user context-bridge 2>&1 | Out-Null
   $ErrorActionPreference = 'Stop'
-  claude mcp add --transport http --scope user context-bridge "$url/mcp" --header "Authorization: Bearer $token"
-  if ($LASTEXITCODE) { throw 'claude mcp add failed' }
+  Add-Server 'claude' @('mcp', 'add', '--transport', 'http', '--scope', 'user', 'context-bridge', "$url/mcp", '--header', "Authorization: Bearer $token")
 
   # Hooks tell a running Claude session when something new arrives.
   $claudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
@@ -47,8 +53,7 @@ if (Get-Command copilot -ErrorAction SilentlyContinue) {
   $ErrorActionPreference = 'Continue'
   copilot mcp remove context-bridge 2>&1 | Out-Null
   $ErrorActionPreference = 'Stop'
-  copilot mcp add --transport http context-bridge "$url/mcp" --header "Authorization: Bearer $token"
-  if ($LASTEXITCODE) { throw 'copilot mcp add failed' }
+  Add-Server 'copilot' @('mcp', 'add', '--transport', 'http', 'context-bridge', "$url/mcp", '--header', "Authorization: Bearer $token")
   Write-Host 'Copilot CLI: connected.'
 }
 if (Get-Command codex -ErrorAction SilentlyContinue) {

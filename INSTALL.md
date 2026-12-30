@@ -59,6 +59,15 @@ The token is stored in plain text in each of those places. `.\bridge remove-mach
 
 On the main PC, `.\bridge status` lists the machines and `.\bridge log` shows their calls. Ask the devbox's agent: "Use the context bridge to list the files my main PC shares with you."
 
+## Replace a token
+
+If a token was shown to someone, replace it. Machines, shares, findings and documents stay.
+
+- **Main PC:** `powershell -ExecutionPolicy Bypass -File .\install.ps1 main -NewToken`
+- **Devbox:** on the main PC, revoke it with `remove-machine <name>`, make a new `invite`, and add it to its shares again. Then run the command from the invite on the devbox.
+
+The old token stops working at once. Restart the agent sessions that were open on that machine.
+
 ## After a reboot
 
 Run `powershell -ExecutionPolicy Bypass -File .\start.ps1` on that machine. Dev tunnels expire after at most 30 days without use; `install.ps1 main` makes the tunnel again under the same name.
@@ -67,7 +76,7 @@ Run `powershell -ExecutionPolicy Bypass -File .\start.ps1` on that machine. Dev 
 
 - **The main PC did not answer:** check that it is awake, that the hub and tunnel windows are open, and that both machines use the same Dev Tunnels account.
 - **Calls go to a company proxy:** if `HTTP_PROXY` is set, also set `NO_PROXY` to include `127.0.0.1,localhost`.
-- **The PC blocks the bridge program:** it is not signed, so a company policy such as App Control, AppLocker or an antivirus rule may stop it. Ask whether it can be allowed. Do not try to get around the policy. The last JavaScript version runs on Node.js instead: `git checkout v0.4.2`, then follow its INSTALL.md. Both versions use the same data.
+- **The PC blocks the bridge program:** it is not signed, so a company policy such as App Control, AppLocker or an antivirus rule may stop it. Ask whether it can be allowed. Do not try to get around the policy. The last JavaScript version runs on Node.js instead: `git checkout v0.4.3`, then follow its INSTALL.md. Both versions use the same data.
 - **Port 8787 is taken:** on the main PC, install with `-Port <other>` the first time. Invites carry the port.
 
 ## Other systems or harnesses

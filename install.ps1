@@ -7,7 +7,8 @@
 param(
   [Parameter(Mandatory, Position = 0)][ValidateSet('main', 'devbox')][string]$Role,
   [string]$Invite,
-  [int]$Port = 8787
+  [int]$Port = 8787,
+  [switch]$NewToken # main PC only: replaces its token, for example after it was shown to someone
 )
 $ErrorActionPreference = 'Stop'
 $onWindows = $env:OS -eq 'Windows_NT'
@@ -144,11 +145,12 @@ if ($Role -eq 'main') {
   Wait-Hub 'The hub did not start. Run ".\bridge hub" to see why.'
 
   $token = $null
-  if (Test-Joined) { $token = [regex]::Match([IO.File]::ReadAllText((Join-Path $home_ 'curl.txt')), 'Bearer ([^"\s]+)').Groups[1].Value }
+  if (-not $NewToken -and (Test-Joined)) { $token = [regex]::Match([IO.File]::ReadAllText((Join-Path $home_ 'curl.txt')), 'Bearer ([^"\s]+)').Groups[1].Value }
   if (-not $token) { $token = (Invoke-Bridge @('add-machine', $status.main, '--json') | ConvertFrom-Json).token }
   Remove-Item (Join-Path (Join-Path $home_ 'setup') "$($status.main).ps1") -ErrorAction SilentlyContinue
   & (Join-Path $PSScriptRoot 'connect.ps1') -Name $status.main -Token $token -Port $Port
 
+  if ($NewToken) { Write-Host 'The main PC has a new token, and the old one no longer works. Restart open agent sessions on this PC.' }
   Write-Host "`nREADY: the main PC is set up. Keep the hub and tunnel windows open."
   Write-Host 'Next, make an invite for each devbox:  .\bridge invite devbox-1'
   Write-Host 'Share a folder with it:                .\bridge share notes <folder> --machines devbox-1'
@@ -156,6 +158,7 @@ if ($Role -eq 'main') {
 }
 
 # ---- devbox ----
+if ($NewToken) { throw '-NewToken is for the main PC. For a devbox, revoke it on the main PC and make a new invite.' }
 if (Test-Path (Join-Path $home_ 'config.json')) { throw 'This machine is the main PC. Run the devbox install on a devbox.' }
 $settings = Join-Path $home_ 'devbox.json'
 if ($Invite) {

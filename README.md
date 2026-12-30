@@ -37,7 +37,7 @@ To hand something over, on devbox-1: "Push this branch, then hand over plan.docx
 
 ## Update
 
-On the main PC, run `git pull` and `install.ps1 main`. It replaces the program and restarts the hub. Machines, shares and findings are kept, also when coming from the JavaScript version (0.4.2 or earlier). On a devbox, run `git pull` and `install.ps1 devbox` (no invite needed), then restart open agent sessions.
+On the main PC, run `git pull` and `install.ps1 main`. It replaces the program and restarts the hub. Machines, shares and findings are kept, also when coming from the JavaScript version (0.4.3 or earlier). On a devbox, run `git pull` and `install.ps1 devbox` (no invite needed), then restart open agent sessions.
 
 ## Approve private answers
 
@@ -130,6 +130,6 @@ After every push to `main` that passes the tests, GitHub Actions puts the progra
 
 On Linux and macOS the program works, but the installer is only tested for Windows main PCs. There, build it, then use `bridge init`, `bridge hub`, `bridge set-tunnel` and `devtunnel host` by hand.
 
-The last JavaScript version is the tag `v0.4.2`. It uses the same data folder, so you can go back to it.
+The last JavaScript version is the tag `v0.4.3`. It uses the same data folder, so you can go back to it.
 
 [tests/integration](tests/integration/README.md) checks a main PC with real devboxes.

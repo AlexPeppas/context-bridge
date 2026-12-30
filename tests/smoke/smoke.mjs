@@ -350,8 +350,8 @@ async function setupScript() {
   for (const dir of [claudeDir, bin]) fs.mkdirSync(dir, { recursive: true });
   const calls = path.join(tmp, 'calls.txt');
   for (const name of ['claude', 'copilot']) {
-    if (isWindows) fs.writeFileSync(path.join(bin, `${name}.cmd`), `@echo off\r\n>>"${calls}" echo ${name} %*\r\nexit /b 0\r\n`);
-    else fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" >> "${calls}"\n`, { mode: 0o755 });
+    if (isWindows) fs.writeFileSync(path.join(bin, `${name}.cmd`), `@echo off\r\n>>"${calls}" echo ${name} %*\r\necho ${name} %*\r\nexit /b 0\r\n`);
+    else fs.writeFileSync(path.join(bin, name), `#!/bin/sh\necho "${name} $*" | tee -a "${calls}"\n`, { mode: 0o755 });
   }
   const drive = path.parse(user).root.replace(/[\\/]$/, '');
   const replaced = {
@@ -373,6 +373,7 @@ async function setupScript() {
   for (let i = 0; i < 2; i++) { // the second run must not add the hooks again
     const r = ps(['-File', box2.script]);
     assert.ok(r.status === 0 && r.stdout.includes('Hub reached'), `Script exit code ${r.status}: ${r.stdout}${r.stderr}`);
+    assert.ok(!`${r.stdout}${r.stderr}`.includes(box2.token), 'The script printed the token');
   }
   const added = fs.readFileSync(calls, 'utf8').split(/\r?\n/).filter((l) => l.includes('mcp add'));
   for (const name of ['claude', 'copilot']) {
