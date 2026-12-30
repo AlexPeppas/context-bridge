@@ -16,6 +16,7 @@ const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'bridge
 const bin = path.join(tmp, 'bin');
 const calls = path.join(tmp, 'calls.txt');
 const signedIn = path.join(tmp, 'signed-in');
+const failing = path.join(tmp, 'failing');
 fs.mkdirSync(bin);
 // The space in the path is deliberate.
 const app = path.join(tmp, 'context bridge');
@@ -29,6 +30,11 @@ fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify([name, ...args]) + '\
 if (name === 'codex' && args[1] === 'remove') {
   const file = require('path').join(require('os').homedir(), '.codex', 'config.toml');
   if (fs.existsSync(file)) fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/\\[mcp_servers.context-bridge\\][^[]*/, ''));
+}
+if (args[1] === 'add') {
+  // Some real versions show the token like this.
+  console.log('Added context-bridge\\nHeaders: ' + args.at(-1)); console.error('Header: ' + args.at(-1));
+  if (fs.existsSync(${JSON.stringify(failing)})) process.exit(1);
 }
 if (name === 'devtunnel') {
   const line = args.join(' ');
@@ -63,7 +69,14 @@ function machine(name) {
   assert.equal(ps('-Command', '$HOME').out.trim(), home, 'PowerShell would use a real home folder; stopping');
   return {
     home, ps, file: (...p) => path.join(home, '.context-bridge', ...p),
-    install: (...args) => ps('-File', path.join(app, 'install.ps1'), ...args),
+    install: (...args) => {
+      const r = ps('-File', path.join(app, 'install.ps1'), ...args);
+      const curl = path.join(home, '.context-bridge', 'curl.txt');
+      const secret = fs.existsSync(curl) && /Bearer ([^"]+)/.exec(fs.readFileSync(curl, 'utf8'))[1];
+      // Compared without line breaks, because PowerShell wraps long errors.
+      assert.ok(!secret || !r.out.replace(/\s/g, '').includes(secret), 'the token was printed');
+      return r;
+    },
     bridge: (...args) => {
       const r = spawnSync(process.execPath, [path.join(app, 'bridge.mjs'), ...args], { env, encoding: 'utf8' });
       assert.equal(r.status, 0, r.stderr);
@@ -113,7 +126,6 @@ try {
   assert.match(r.out, /READY: devbox-1/);
   assert.ok(said().some((c) => c.join(' ') === `devtunnel connect ${tunnel}`));
   const t = token(box);
-  assert.ok(!r.out.includes(t), 'the token was printed');
   for (const h of ['claude', 'copilot']) assert.ok(said().some((c) => c[0] === h && c.includes('add') && c.includes(`http://127.0.0.1:${port}/mcp`) && c.includes(`Authorization: Bearer ${t}`)), `${h} not connected`);
   const codex = fs.readFileSync(path.join(box.home, '.codex', 'config.toml'), 'utf8');
   assert.ok(codex.startsWith('model = "x"\n') && codex.includes('[mcp_servers.context-bridge]') && codex.includes(t));
@@ -131,6 +143,25 @@ try {
   assert.match(r.out, /ACTION NEEDED[\s\S]*used or expired/);
   other.stop('tunnel');
   step('A joined devbox keeps its token, and the used invite does not work on another machine');
+
+  fs.writeFileSync(failing, '');
+  r = main.install('main');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out.replace(/\s/g, ''), /claudemcpaddfailed:[^]*<token>/);
+  fs.rmSync(failing);
+  step('When an agent command fails, its error is shown without the token');
+
+  main.bridge('share', 'notes', app, '--machines', 'devbox-1');
+  const asked = main.bridge('status', '--json');
+  const status = async (m) => (await fetch(`http://127.0.0.1:${port}/hook`, { method: 'POST', body: '{}', headers: { Authorization: `Bearer ${m}` } })).status;
+  r = main.install('main', '-NewToken');
+  assert.equal(r.code, 0, r.out);
+  assert.notEqual(token(main), mainToken);
+  assert.deepEqual([await status(mainToken), await status(token(main)), await status(t)], [401, 200, 200]);
+  assert.equal(main.bridge('status', '--json'), asked);
+  assert.ok(said().some((c) => c[0] === 'claude' && c.includes(`Authorization: Bearer ${token(main)}`)));
+  assert.equal(said().filter((c) => c[1] === 'host').length, 1);
+  step('-NewToken replaces only the main PC token: the old one stops working; machines, shares and the hub stay');
   console.log('\nALL PASSED');
 } catch (e) {
   console.error(e);

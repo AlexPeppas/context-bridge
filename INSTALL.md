@@ -59,6 +59,15 @@ The token is stored in plain text in each of those places. `node bridge.mjs remo
 
 On the main PC, `node bridge.mjs status` lists the machines and `node bridge.mjs log` shows their calls. Ask the devbox's agent: "Use the context bridge to list the files my main PC shares with you."
 
+## Replace a token
+
+If a token was shown to someone, replace it. Machines, shares, findings and documents stay.
+
+- **Main PC:** `powershell -ExecutionPolicy Bypass -File .\install.ps1 main -NewToken`
+- **Devbox:** on the main PC, revoke it with `remove-machine <name>`, make a new `invite`, and add it to its shares again. Then run the command from the invite on the devbox.
+
+The old token stops working at once. Restart the agent sessions that were open on that machine.
+
 ## After a reboot
 
 Run `powershell -ExecutionPolicy Bypass -File .\start.ps1` on that machine. Dev tunnels expire after at most 30 days without use; `install.ps1 main` makes the tunnel again under the same name.
