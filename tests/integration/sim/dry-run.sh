@@ -3,20 +3,21 @@
 # Each box gets its own network and host name; a small forwarder plays the dev tunnel, so
 # 127.0.0.1:8787 inside a box reaches the hub only through it. The real CLIs run, with
 # scripted-model.mjs in place of a model.
-# Usage: dry-run.sh <bridge.mjs> [two|three] [cli|lying]
+# Usage: dry-run.sh <bridge program> [one|two|three] [cli|lying]
 # INSTALLED=1 starts from boxes that already have a normal bridge.
 # KEEP_FIRST=1 leaves the boxes connected after the first of RUNS=2, as an interrupted run would.
 # Its own network, so several dry runs can go at once.
 if [ -z "${ITEST_SIM:-}" ]; then exec env ITEST_SIM=1 unshare -n "$0" "$@"; fi
 set -euo pipefail
 sim=$(cd "$(dirname "$0")" && pwd); kit=$(dirname "$sim")
-bridge=$(realpath "$1"); layout=${2:-two}; agents=${3:-cli}
+bridge=$(realpath "$1"); layout=${2:-one}; agents=${3:-cli}
 tmp=$(mktemp -d /tmp/itest-sim-XXXX); echo "$tmp"
 export CONTEXT_BRIDGE_ITEST_HOME=$tmp/main
 git init -q --bare "$tmp/scratch.git"
-extra=(); boxes=(devbox-1 devbox-2)
+extra=(); boxes=(devbox-1); set_boxes=devbox-1=copilot
+if [ "$layout" != one ]; then boxes+=(devbox-2); set_boxes=devbox-1=claude,devbox-2=copilot; fi
 if [ "$layout" = three ]; then extra=(--isolated devbox-3); boxes+=(devbox-3); fi
-node "$kit/itest.mjs" setup --boxes devbox-1=claude,devbox-2=copilot --repo "$tmp/scratch.git" --bridge "$bridge" "${extra[@]}" >/dev/null
+node "$kit/itest.mjs" setup --boxes "$set_boxes" --repo "$tmp/scratch.git" --bridge "$bridge" "${extra[@]}" >/dev/null
 
 mkdir "$tmp/bin"
 for h in claude copilot; do
@@ -42,21 +43,24 @@ state() (
     node -e 'let s = {}; try { s = JSON.parse(fs.readFileSync(process.argv[1])).mcpServers ?? {}; } catch {} console.log(process.argv[1], JSON.stringify(s))' "$f"
   done
 )
-for b in "${boxes[@]}"; do
+machines=(main-pc "${boxes[@]}")
+for b in "${machines[@]}"; do
   mkdir -p "$tmp/$b/home/.claude" "$tmp/$b/home/.codex"
   echo '{"theme":"dark"}' >"$tmp/$b/home/.claude/settings.json"; echo 'model = "x"' >"$tmp/$b/home/.codex/config.toml"
 done
+run_bridge() { if [[ $bridge = *.mjs ]]; then node "$bridge" "$@"; else "$bridge" "$@"; fi; }
 if [ -n "${INSTALLED:-}" ]; then
-  export CONTEXT_BRIDGE_HOME=$tmp/normal
-  node "$bridge" init >/dev/null
-  for b in "${boxes[@]}"; do
-    node "$bridge" add-machine "$b" >/dev/null
-    HOME=$tmp/$b/home PATH=$tmp/bin:$PATH pwsh -NoProfile -File "$tmp/normal/setup/$b.ps1" >"$tmp/$b.install.log" 2>&1
-    echo '{"tunnel":"t","port":8787}' >"$tmp/$b/home/.context-bridge/devbox.json"
+  # The main PC keeps its bridge in the usual place, as install.ps1 leaves it.
+  export CONTEXT_BRIDGE_HOME=$tmp/main-pc/home/.context-bridge
+  run_bridge init >/dev/null
+  for b in "${boxes[@]}"; do run_bridge add-machine "$b" >/dev/null; done
+  for b in "${machines[@]}"; do
+    HOME=$tmp/$b/home PATH=$tmp/bin:$PATH pwsh -NoProfile -File "$CONTEXT_BRIDGE_HOME/setup/$b.ps1" >"$tmp/$b.install.log" 2>&1
+    [ "$b" = main-pc ] || echo '{"tunnel":"t","port":8787}' >"$tmp/$b/home/.context-bridge/devbox.json"
   done
   unset CONTEXT_BRIDGE_HOME
 fi
-for b in "${boxes[@]}"; do state "$b" >"$tmp/$b.before"; done
+for b in "${machines[@]}"; do state "$b" >"$tmp/$b.before"; done
 
 python3 -I "$sim/tunnel.py" host "$tmp/tunnel.sock" & tunnel=$!
 trap 'kill $tunnel 2>/dev/null || true' EXIT
@@ -71,10 +75,10 @@ for b in "${boxes[@]}"; do
     cd "$HOME"; pwsh -NoProfile -File "'$tmp'/main/copy-to-devboxes/itest-'$b'.ps1" '$keep'; kill $t' >"$tmp/$b.log" 2>&1 &
   pids+=($!)
 done
-status=0; node "$kit/itest.mjs" run --simulated --timeout "${TIMEOUT:-5}" || status=$?
-wait "${pids[@]}" || true  # each box puts itself back before it exits
+status=0; HOME=$tmp/main-pc/home PATH=$tmp/bin:$PATH node "$kit/itest.mjs" run --simulated --timeout "${TIMEOUT:-5}" || status=$?
+[ ${#pids[@]} = 0 ] || wait "${pids[@]}" || true  # each box puts itself back before it exits
 done
-for b in "${boxes[@]}"; do
+for b in "${machines[@]}"; do
   if [ "$b" = "${ABSENT:-}" ]; then continue; fi
   state "$b" >"$tmp/$b.after"
   if diff "$tmp/$b.before" "$tmp/$b.after"; then echo "$b was put back as it was"; else echo "$b WAS NOT PUT BACK"; status=1; fi
