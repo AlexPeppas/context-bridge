@@ -449,6 +449,6 @@ async fn a_large_upload_is_refused_and_not_kept() {
 fn the_setup_script_carries_the_token_where_the_integration_kit_looks() {
     let script = crate::setup_script("devbox-1", "tok", 8787);
     has(&script, "\n$name = 'devbox-1'\n$token = 'tok'\n$port = 8787\n");
-    has(&script, "claude mcp add");
+    has(&script, "Add-Server 'claude'");
     lacks(&script, "param(");
 }
