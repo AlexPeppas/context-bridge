@@ -9,6 +9,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod tools;
+mod ui;
 
 use std::{io::Write, net::Ipv4Addr, path::{Path, PathBuf}, sync::LazyLock};
 
@@ -61,6 +62,18 @@ enum Command {
     Invite(NewMachine),
     /// Add a devbox by hand, or give it a new token (--json also prints the token, for tests)
     AddMachine(NewMachine),
+    /// Open the status page: machines, inboxes and unread messages. The hub must be running
+    Ui {
+        /// Print the link instead of opening it. The link holds a key, so keep it on this PC
+        #[arg(long)]
+        link: bool,
+    },
+    /// Give a machine a display name on the status page (leave it out to clear it)
+    Rename {
+        name: String,
+        #[arg(default_value = "")]
+        label: String,
+    },
     /// Revoke a devbox
     RemoveMachine { name: String },
     /// Let machines read a folder or file
@@ -121,6 +134,12 @@ fn run(command: Command) -> Result<()> {
         Command::AddMachine(NewMachine { name, isolated, json }) => {
             let token = config::add_machine(&home, &name, isolated)?;
             write_setup(&home, &name, &token, json)
+        }
+        Command::Ui { link } => ui::open(&home, link),
+        Command::Rename { name, label } => {
+            config::set_label(&home, &name, &label)?;
+            println!("The status page now shows {name} as {}.", if label.trim().is_empty() { &name } else { label.trim() });
+            Ok(())
         }
         Command::RemoveMachine { name } => {
             config::remove_machine(&home, &name)?;
@@ -256,18 +275,22 @@ fn show_machines(hub: &Hub) {
     }
     for (name, (at, computer)) in seen.iter() {
         let seconds = at.elapsed().as_secs();
-        // Devboxes report each minute, so two missed reports mean the connection is gone.
-        let state = if seconds < 150 { "connected".into() } else { format!("last seen {} minutes ago", seconds / 60) };
+        let state = if seconds < hub::CONNECTED_SECONDS { "connected".into() } else { format!("last seen {} minutes ago", seconds / 60) };
         println!("  {name} ({computer}): {state}");
     }
 }
 
 fn run_hub(home: PathBuf) -> Result<()> {
     let port = Config::load(&home)?.port;
-    let hub = Hub::open(home, show_pending)?;
+    let hub = Hub::open(home.clone(), show_pending)?;
     tokio::runtime::Runtime::new()?.block_on(async {
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await.with_context(|| format!("Could not listen on port {port}"))?;
         println!("Context bridge hub on http://127.0.0.1:{port} (this PC only; devboxes arrive through the dev tunnel).");
+        // The page is an extra: the hub runs without it.
+        match ui::start(&home, hub.clone(), port).await {
+            Ok(page) => println!("Status page on port {page} (this PC only). Open it with: bridge ui"),
+            Err(e) => println!("No status page: {e:#}"),
+        }
         if !hub.store.pending_answers()?.is_empty() {
             show_pending(&hub.store);
         }

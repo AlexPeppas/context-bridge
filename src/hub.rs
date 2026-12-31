@@ -25,7 +25,7 @@ use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
 use tokio_util::io::ReaderStream;
 
 use crate::{
-    config::{Caller, Config, redeem_invite},
+    config::{Caller, Config, now, redeem_invite},
     files,
     hints::research_text,
     pairing::{Outcome, Pairing},
@@ -35,6 +35,8 @@ use crate::{
 
 const MAX_BODY: usize = 8_000_000;
 const MAX_DOCUMENT: usize = 100_000_000;
+/// Devboxes report each minute, so two missed reports mean the connection is gone.
+pub const CONNECTED_SECONDS: u64 = 150;
 
 pub struct Hub {
     home: PathBuf,
@@ -42,6 +44,8 @@ pub struct Hub {
     pub pairing: Pairing,
     /// When each devbox program last reported, and its computer name.
     pub seen: Mutex<BTreeMap<String, (Instant, String)>>,
+    /// When each machine last sent any request, in milliseconds. The log leaves out quiet ones.
+    pub active: Mutex<BTreeMap<String, i64>>,
     /// Told when an answer starts waiting for the person.
     on_pending: Box<dyn Fn(&Store) + Send + Sync>,
 }
@@ -52,9 +56,14 @@ impl Hub {
             store: Store::open(&home)?,
             pairing: Pairing::default(),
             seen: Mutex::default(),
+            active: Mutex::default(),
             home,
             on_pending: Box::new(on_pending),
         }))
+    }
+
+    pub fn config(&self) -> Result<Config> {
+        Config::load(&self.home)
     }
 
     /// Lets a waiting devbox in, or refuses it. Only the hub window calls this, like `decide`.
@@ -159,12 +168,16 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + '
 
 // ---- gates ----
 
+/// Whether the caller asked for this machine by a local name. DNS rebinding shows here.
+pub fn has_local_host(headers: &HeaderMap) -> bool {
+    static LOCAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$").unwrap());
+    LOCAL.is_match(headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or_default())
+}
+
 /// A web page open on either machine can reach localhost. Browsers send Origin; DNS rebinding shows in Host.
 async fn local_only(request: Request, next: Next) -> Response {
-    static LOCAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$").unwrap());
     let headers = request.headers();
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or_default();
-    if !LOCAL.is_match(host) || headers.contains_key(header::ORIGIN) {
+    if !has_local_host(headers) || headers.contains_key(header::ORIGIN) {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
     next.run(request).await
@@ -189,6 +202,7 @@ async fn authenticate(State(hub): State<Arc<Hub>>, mut request: Request, next: N
         })?;
         return Ok((StatusCode::UNAUTHORIZED, "Unknown machine token").into_response());
     };
+    hub.active.lock().unwrap_or_else(|e| e.into_inner()).insert(machine.clone(), now());
     request.extensions_mut().insert(Caller { machine, client, config });
     Ok(next.run(request).await)
 }

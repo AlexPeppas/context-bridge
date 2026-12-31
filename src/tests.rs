@@ -5,7 +5,7 @@ use reqwest::{Method, RequestBuilder, Response, header};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use crate::{config::{self, Config}, hub::{self, Hub}, store::LogRow};
+use crate::{config::{self, Config}, hub::{self, Hub}, store::LogRow, ui};
 
 struct Bridge {
     _tmp: TempDir,
@@ -585,4 +585,87 @@ async fn a_long_finding_is_shortened_in_search_and_read_in_full_by_its_id() {
     has(&b.ok("box2", "read_file", json!({"path": path, "limit": 1})).await, "Continue with offset 2");
     b.refused("main", "read_file", json!({"path": path})).await;
     has(&b.ok("box2", "check_inbox", json!({})).await, "the end");
+}
+
+#[tokio::test]
+async fn status_page_shows_inboxes_and_changes_nothing() {
+    let b = bridge().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = ui::router(b.hub.clone(), "secret");
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let ask = |method: Method, path: &str| b.http.request(method, format!("{base}{path}"));
+    let data = async || ask(Method::GET, "/data").header("x-bridge-key", "secret").send().await.unwrap().json::<Value>().await.unwrap();
+
+    b.call("box1", "publish_finding", json!({"title": "Cold cache", "body": "<b>x</b>", "agent": "claude"})).await;
+    b.call("main", "send_message", json!({"to": "devbox-2/copilot", "text": "for copilot"})).await;
+    b.call("box1", "ask_private", json!({"question": "Which day?", "reason": "planning"})).await;
+    b.call("main", "answer_private", json!({"question": 3, "answer": "HELD ANSWER"})).await;
+    config::set_label(&b.home, "devbox-1", " Perf experiments ").unwrap();
+    assert!(config::set_label(&b.home, "devbox-1", "two\nlines").is_err());
+    assert!(config::set_label(&b.home, "nobody", "x").is_err());
+
+    let before = data().await;
+    let find = |data: &Value, name: &str| data["machines"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap().clone();
+    assert_eq!(find(&before, "devbox-1")["label"], "Perf experiments");
+    assert_eq!(find(&before, "devbox-1")["unread"], json!([]), "its own finding is not news to it");
+    assert_eq!(find(&before, "devbox-2")["unread"], json!([2, 1]));
+    assert_eq!(find(&before, "main-pc")["unread"], json!([3, 1]));
+    assert_eq!(find(&before, "devbox-3")["inbox"], json!([]), "isolated machines get only replies");
+    assert_eq!(find(&before, "devbox-2")["connected"], false);
+    assert_eq!(before["pending"], 1);
+    assert!(!before.to_string().contains("HELD ANSWER"));
+    let one = ask(Method::GET, "/items/1").header("x-bridge-key", "secret").send().await.unwrap().json::<Value>().await.unwrap();
+    assert_eq!(one["body"], "<b>x</b>");
+
+    // Looking changed nothing: the agent still gets both items, and only then do they count as read.
+    assert_eq!(find(&data().await, "devbox-2")["unread"], json!([2, 1]));
+    let inbox = b.call("box2", "check_inbox", json!({"agent": "copilot"})).await.text;
+    assert!(inbox.contains("Cold cache") && inbox.contains("for copilot"), "{inbox}");
+    b.request(Method::POST, "/ping", b.token("box2")).body("CPC-2").send().await.unwrap();
+    let after = data().await;
+    assert_eq!(find(&after, "devbox-2")["unread"], json!([]));
+    assert_eq!((&find(&after, "devbox-2")["connected"], &find(&after, "devbox-2")["computer"]), (&json!(true), &json!("CPC-2")));
+    assert_eq!(after["items"][1]["read"], json!([{"machine": "devbox-2", "agent": "copilot"}]));
+
+    // No key, a wrong key, another site, a rebound name, and anything but reading.
+    let status = async |r: RequestBuilder| r.send().await.unwrap().status().as_u16();
+    let keyed = |method, path: &str| ask(method, path).header("x-bridge-key", "secret");
+    assert_eq!(status(ask(Method::GET, "/data")).await, 401);
+    assert_eq!(status(ask(Method::GET, "/items/1")).await, 401);
+    assert_eq!(status(ask(Method::GET, "/data").header("x-bridge-key", "wrong")).await, 401);
+    assert_eq!(status(keyed(Method::GET, "/data").header("sec-fetch-site", "cross-site")).await, 403);
+    assert_eq!(status(keyed(Method::GET, "/data").header("sec-fetch-site", "same-site")).await, 403);
+    assert_eq!(status(keyed(Method::GET, "/data").header(header::ORIGIN, "https://example.com")).await, 403);
+    assert_eq!(status(keyed(Method::GET, "/data").header(header::HOST, "example.com")).await, 403);
+    assert_eq!(status(keyed(Method::POST, "/data")).await, 405);
+    assert_eq!(status(keyed(Method::GET, "/items/99")).await, 404);
+    let page = ask(Method::GET, "/").send().await.unwrap();
+    assert!(page.headers()["content-security-policy"].to_str().unwrap().starts_with("default-src 'none'"));
+    assert_eq!(page.headers()["cache-control"], "no-store");
+    // The hub's own port, which the tunnel carries, has no page and no overview.
+    assert_eq!(b.get("box2", "/data").await.status(), 404);
+
+    // A new token keeps the name, and clearing it works.
+    config::add_machine(&b.home, "devbox-1", false).unwrap();
+    assert_eq!(Config::load(&b.home).unwrap().machines["devbox-1"].label.as_deref(), Some("Perf experiments"));
+    config::set_label(&b.home, "devbox-1", "").unwrap();
+    assert_eq!(Config::load(&b.home).unwrap().machines["devbox-1"].label, None);
+}
+
+#[tokio::test]
+async fn status_page_link_and_taken_port() {
+    let b = bridge().await;
+    let open = async || {
+        let home = b.home.clone();
+        tokio::task::spawn_blocking(move || ui::open(&home, true)).await.unwrap()
+    };
+    assert!(open().await.unwrap_err().to_string().contains("not running"));
+    let taken = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = taken.local_addr().unwrap().port();
+    assert!(ui::start(&b.home, b.hub.clone(), port - 1).await.unwrap_err().to_string().contains("in use"));
+    assert!(open().await.is_err());
+    drop(taken);
+    assert_eq!(ui::start(&b.home, b.hub.clone(), port - 1).await.unwrap(), port);
+    open().await.unwrap();
 }

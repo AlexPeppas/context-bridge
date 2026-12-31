@@ -37,6 +37,20 @@ To hand something over, on devbox-1: "Push this branch, then hand over plan.docx
 
 On the main PC, run `git pull` and `install.ps1 main`. It replaces the program and restarts the hub. Machines, shares and findings are kept, also when coming from the JavaScript version (0.4.4 or earlier). On a devbox, open the new `bridge.exe` (or run `git pull` and `install.ps1 devbox` if it was set up with the scripts), then restart open agent sessions.
 
+## See every inbox
+
+On the main PC, while the hub window is open:
+
+```powershell
+.\bridge ui
+```
+
+This opens a page in your browser that looks like a messaging app. Each machine is a contact, with its unread count and whether it is connected, and its conversation shows what it received and sent, and who has read it. It has a dark and a cream theme. Give a machine a display name with `.\bridge rename devbox-1 "Perf experiments"`; agents keep using `devbox-1`.
+
+The page only shows things. Looking never marks anything read, and it cannot send or approve: a waiting private answer is only counted there. It listens on the port after the hub's (8788), on this PC only, and the tunnel does not carry it. The link holds a key that changes each time the hub starts, so run `.\bridge ui` again after a restart. If the port is taken, the hub runs without the page and says so.
+
+"Connected" needs the devbox program. A devbox set up with the scripts shows when it last called instead. An item counts as read once any agent on that machine has fetched it with `check_inbox`.
+
 ## Approve private answers
 
 When an agent on the main PC proposes an answer, the hub window shows the question and the exact answer. Type `approve 12` or `deny 12` there (`pending` shows the list again). There is no tool or command an agent can call to approve. The asking devbox gets the answer, or a note that you declined, in its inbox.

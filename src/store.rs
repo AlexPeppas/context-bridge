@@ -1,5 +1,5 @@
 //! Findings, messages, annotations and the access log, in one SQLite file on the main PC.
-use std::{collections::HashMap, fs, io::{Read, Write}, path::{Path, PathBuf}, sync::{LazyLock, Mutex, MutexGuard}};
+use std::{collections::{BTreeMap, HashMap}, fs, io::{Read, Write}, path::{Path, PathBuf}, sync::{LazyLock, Mutex, MutexGuard}};
 
 use anyhow::{Result, bail, ensure};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -115,6 +115,8 @@ impl<'a> NewItem<'a> {
     }
 }
 
+/// One item as the status page lists it.
+pub struct Listed { pub item: Item, pub to: Vec<String>, pub read_by: Vec<serde_json::Value>, pub files: Vec<String> }
 pub struct Document { pub id: i64, pub name: String, pub bytes: i64, pub item: Option<i64>, pub file: PathBuf }
 pub struct Annotation { pub at: i64, pub line: Option<i64>, pub machine: String, pub agent: String, pub note: String }
 pub struct PendingAnswer { pub question: Item, pub answer: String, pub answered_by: String }
@@ -516,6 +518,55 @@ impl Store {
             )?
             .collect::<rusqlite::Result<_>>()?;
         Ok(items)
+    }
+
+    // ---- status page ----
+
+    /// Items from the last 14 days, newest first, with who they went to and who read them. Marks nothing read.
+    pub fn list_all(&self, limit: i64) -> Result<Vec<Listed>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT i.*, (SELECT json_group_array(DISTINCT machine) FROM recipients WHERE item = i.id) AS sent_to,
+               (SELECT json_group_array(json_object('machine', machine, 'agent', agent)) FROM reads WHERE item = i.id) AS read_by,
+               (SELECT json_group_array(name) FROM documents WHERE item = i.id) AS files
+             FROM items i WHERE i.at > ? ORDER BY i.id DESC LIMIT ?",
+        )?;
+        fn json<T: serde::de::DeserializeOwned + Default>(row: &Row, column: &str) -> rusqlite::Result<T> {
+            Ok(serde_json::from_str(&row.get::<_, String>(column)?).unwrap_or_default())
+        }
+        let rows = statement
+            .query_map(params![now() - INBOX_DAYS * DAY, limit], |r| {
+                Ok(Listed { item: Item::from_row(r)?, to: json(r, "sent_to")?, read_by: json(r, "read_by")?, files: json(r, "files")? })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// The ids in a machine's inbox, newest first, and whether each is unread. An item is read once any agent there has read it.
+    pub fn inbox_ids(&self, reader: Reader) -> Result<Vec<(i64, bool)>> {
+        let db = self.db();
+        // What a machine broadcasts is not news to it. What one agent sends another on the same machine is.
+        let mut statement = db.prepare(&format!(
+            "SELECT i.id, NOT EXISTS (SELECT 1 FROM reads d WHERE d.item = i.id AND d.machine = :machine) AS unread
+             FROM items i WHERE {VISIBLE} AND i.at > :since
+               AND (i.from_machine <> :machine OR EXISTS (SELECT 1 FROM recipients s WHERE s.item = i.id AND s.machine = :machine))
+             ORDER BY i.id DESC"
+        ))?;
+        let rows = statement
+            .query_map(
+                named_params! {":machine": reader.machine, ":agent": None::<&str>, ":isolated": reader.isolated, ":since": now() - INBOX_DAYS * DAY},
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// When each machine last appears in the log.
+    pub fn last_logged(&self) -> Result<BTreeMap<String, i64>> {
+        let db = self.db();
+        let mut statement = db.prepare("SELECT machine, max(at) FROM log WHERE machine IS NOT NULL AND agent IS NOT 'person' GROUP BY machine")?;
+        let rows = statement.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
     }
 
     // ---- private answers ----

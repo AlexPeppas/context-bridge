@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Context bridge</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="page.css">
+<script src="page.js" defer></script>
+</head>
+<body>
+<aside>
+  <header>
+    <h1>Inbox</h1>
+    <button id="theme" type="button"></button>
+  </header>
+  <p id="pending" hidden></p>
+  <nav id="people" aria-label="Machines"></nav>
+</aside>
+<main id="chat">
+  <header id="who"></header>
+  <div id="thread" tabindex="0" aria-label="Messages"></div>
+</main>
+<div id="notice" role="status" hidden></div>
+</body>
+</html>
