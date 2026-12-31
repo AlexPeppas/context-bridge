@@ -59,8 +59,8 @@ It connects to the main PC through the tunnel, trades the invite for this devbox
 
 ## What gets changed
 
-- **Claude Code:** a user-level MCP server named `context-bridge`, and three hooks in `settings.json` that announce new items. The previous file is kept as `settings.json.before-context-bridge`. The hooks send the hub each hook event, including tool output; the hub uses only the session id and event name and stores neither prompts nor tool output.
-- **Copilot CLI:** a user-level MCP server named `context-bridge`, and the same notices as `hooks\context-bridge.json` in `~\.copilot`. They need version 1.0.65 or later, preferably 1.0.111. The hooks send the hub the same kind of data as those for Claude Code.
+- **Claude Code:** a user-level MCP server named `context-bridge`, and four hooks in `settings.json` that announce new items and point to findings from other machines that match the work. The previous file is kept as `settings.json.before-context-bridge`. The hooks send the hub each hook event, including tool output; the hub compares the prompt, web searches and errors from failed commands with the findings it holds, in memory only. It stores neither prompts nor tool output, and logs only which finding it pointed to.
+- **Copilot CLI:** a user-level MCP server named `context-bridge`, and the same notices and hints as `hooks\context-bridge.json` in `~\.copilot`. They need version 1.0.65 or later, preferably 1.0.111. The hooks send the hub the same kind of data as those for Claude Code.
 - **Codex:** a `[mcp_servers.context-bridge]` section in `config.toml`.
 - **`~\.context-bridge`:** settings and this machine's token. On the main PC it also holds the bridge program, findings, documents and log.
 - **A devbox that ran the program** also has a shortcut named `Context bridge` in its Startup folder. Delete it to stop the automatic connection.

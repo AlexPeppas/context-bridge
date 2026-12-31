@@ -1,6 +1,7 @@
 //! Context bridge: the commands a person runs on the main PC.
 mod config;
 mod files;
+mod hints;
 mod hub;
 mod pairing;
 mod setup;

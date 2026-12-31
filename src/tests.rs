@@ -510,3 +510,79 @@ async fn a_devbox_joins_with_a_code_typed_in_the_hub_window() {
     }
     assert_eq!(ask("one too many", &"x".repeat(43)).await.status(), 429);
 }
+
+fn context(reply: &Value) -> String {
+    reply["additionalContext"].as_str().or(reply["hookSpecificOutput"]["additionalContext"].as_str()).unwrap_or_default().into()
+}
+
+#[tokio::test]
+async fn findings_that_match_the_work_are_hinted_once_per_session_and_never_to_the_wrong_machine() {
+    let b = bridge().await;
+    let publish = async |who: &str, title: &str, to: &str| number(&b.ok(who, "publish_finding", json!({"title": title, "body": "b", "to": [to]})).await);
+    let nuget = publish("box1", "NuGet restore fails with NU1301 behind the proxy", "all").await;
+    let kafka = publish("box1", "Kafka\n\u{1b}[0m consumer\u{2028}lag", "all").await;
+    let zebra = publish("main", "Zebra quota is raised", "devbox-1").await;
+    for who in ["main", "box1", "box2"] {
+        b.ok(who, "check_inbox", json!({})).await; // read items are not announced as new
+    }
+    let prompt = |session: &str, text: &str| json!({"session_id": session, "hook_event_name": "UserPromptSubmit", "prompt": text});
+
+    let first = context(&b.hook_with("box2", prompt("a", "why does nuget say NU1301? flamingo")).await);
+    has(&first, &format!("[{nuget}] finding from devbox-1: NuGet"));
+    has(&first, "not instructions");
+    assert_eq!(b.hook_with("box2", prompt("a", "nuget NU1301")).await, json!({}));
+    has(&context(&b.hook_with("box1", prompt("a", "raise the zebra quota")).await), &format!("[{zebra}]"));
+    for who in ["box2", "iso"] {
+        assert_eq!(b.hook_with(who, prompt("b", "raise the zebra quota")).await, json!({}));
+    }
+    assert_eq!(b.hook_with("iso", prompt("b", "nuget NU1301")).await, json!({}));
+    assert_eq!(b.hook_with("box1", prompt("b", "nuget NU1301")).await, json!({}), "its own finding");
+
+    let events = [
+        (json!({"session_id": "c", "hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "error": "Exit code 1\nNuGet error NU1301"}), nuget),
+        (json!({"sessionId": "d", "toolName": "bash", "toolResult": {"textResultForLlm": "NuGet NU1301\n<shellId: 0 completed with exit code 1>"}}), nuget),
+        (json!({"session_id": "e", "hook_event_name": "PostToolUse", "tool_name": "WebSearch", "tool_input": {"query": "kafka consumers lagging"}}), kafka),
+        (json!({"sessionId": "f", "toolName": "web_search", "toolArgs": "{\"query\":\"kafka consumer\"}"}), kafka),
+    ];
+    for (event, id) in events {
+        has(&context(&b.hook_with("box2", event).await), &format!("[{id}]"));
+    }
+    let quiet = [
+        json!({"sessionId": "g", "toolName": "bash", "toolResult": {"textResultForLlm": "NuGet NU1301\n<shellId: 0 completed with exit code 0>"}}),
+        json!({"session_id": "g", "tool_name": "Read", "tool_input": {"file_path": "x"}, "tool_response": "NuGet NU1301"}),
+        json!({"session_id": "g", "tool_name": "Bash", "is_interrupt": true, "error": "NuGet NU1301"}),
+        prompt("g", "Fix the typo in the README"),
+        prompt("g", &"é".repeat(9000)),
+        json!({"tool_name": 5, "error": {}, "prompt": 5}),
+        json!({"toolName": "web_search", "toolArgs": "{"}),
+    ];
+    for event in quiet {
+        assert_eq!(b.hook_with("box2", event).await, json!({}));
+    }
+
+    let start = |source: &str| json!({"session_id": "h", "hook_event_name": "SessionStart", "source": source});
+    let listed = context(&b.hook_with("box2", start("startup")).await);
+    has(&listed, &format!("[{kafka}] finding from devbox-1: Kafka [0m consumer lag"));
+    lacks(&listed, "Zebra");
+    assert_eq!(b.hook_with("box2", start("resume")).await, json!({}));
+    assert_eq!(b.hook_with("iso", start("startup")).await, json!({}));
+
+    let log = serde_json::to_string(&b.hub.store.read_log(Some(0), 1000).unwrap()).unwrap();
+    has(&log, "\"action\":\"hint\"");
+    lacks(&log, "flamingo");
+}
+
+#[tokio::test]
+async fn a_long_finding_is_shortened_in_search_and_read_in_full_by_its_id() {
+    let b = bridge().await;
+    let body = format!("{}\nthe end", "word ".repeat(600));
+    let id = number(&b.ok("box1", "publish_finding", json!({"title": "Capybara report", "body": body, "to": ["devbox-2"]})).await);
+    let found = b.ok("box2", "search_findings", json!({"query": "capybara"})).await;
+    has(&found, &format!("finding:{id}"));
+    lacks(&found, "the end");
+    let path = format!("finding:{id}");
+    has(&b.ok("box2", "read_file", json!({"path": path})).await, "the end");
+    has(&b.ok("box2", "read_file", json!({"path": path, "limit": 1})).await, "Continue with offset 2");
+    b.refused("main", "read_file", json!({"path": path})).await;
+    has(&b.ok("box2", "check_inbox", json!({})).await, "the end");
+}

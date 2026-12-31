@@ -17,7 +17,7 @@ function Add-Server([string]$program, [string[]]$arguments) {
   if ($LASTEXITCODE) { throw "$program mcp add failed: $($text.Replace($token, '<token>'))" }
 }
 
-# Hooks run this to tell a running session when something new arrives.
+# Hooks run this to tell a running session about new items and findings that match its work.
 $onWindows = $env:OS -eq 'Windows_NT'
 $hook = '-f -m 3 -K "' + $curlFile.Replace('\', '/') + '" --data-binary "@-" ' + $url + '/hook'
 $hook = if ($onWindows) { "curl.exe $hook; exit 0" } else { "curl $hook || exit 0" }
@@ -41,13 +41,13 @@ if (Get-Command claude -ErrorAction SilentlyContinue) {
     $settings = [IO.File]::ReadAllText($file) | ConvertFrom-Json
   }
   if (-not $settings.hooks) { $settings | Add-Member hooks ([pscustomobject]@{}) -Force }
-  foreach ($event in 'SessionStart', 'UserPromptSubmit', 'PostToolUse') {
+  foreach ($event in 'SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure') {
     $keep = @($settings.hooks.$event | Where-Object { $_ -and -not (($_ | ConvertTo-Json -Depth 20) -like '*.context-bridge/curl.txt*') })
     $entry = [pscustomobject]@{ hooks = @([pscustomobject]@{ type = 'command'; command = $hook; timeout = 5 }) }
     $settings.hooks | Add-Member $event @($keep + $entry) -Force
   }
   [IO.File]::WriteAllText($file, ($settings | ConvertTo-Json -Depth 50))
-  Write-Host 'Claude Code: connected, with new-item notices.'
+  Write-Host 'Claude Code: connected, with notices and hints.'
 }
 if (Get-Command copilot -ErrorAction SilentlyContinue) {
   $found = $true
@@ -62,7 +62,7 @@ if (Get-Command copilot -ErrorAction SilentlyContinue) {
   $entry = @{ type = 'command'; $(if ($onWindows) { 'powershell' } else { 'bash' }) = $hook; timeoutSec = 5 }
   $hooks = @{ version = 1; hooks = @{ sessionStart = @($entry); userPromptSubmitted = @($entry); postToolUse = @($entry) } }
   [IO.File]::WriteAllText((Join-Path $hooksDir 'context-bridge.json'), ($hooks | ConvertTo-Json -Depth 5))
-  Write-Host 'Copilot CLI: connected, with new-item notices.'
+  Write-Host 'Copilot CLI: connected, with notices and hints.'
 }
 if (Get-Command codex -ErrorAction SilentlyContinue) {
   $found = $true

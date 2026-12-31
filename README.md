@@ -45,15 +45,17 @@ When an agent on the main PC proposes an answer, the hub window shows the questi
 
 | Tool | Does |
 |---|---|
-| `list_files`, `read_file` | Read files you shared with that machine. Office files and PDFs are downloaded instead. |
+| `list_files`, `read_file` | Read files you shared with that machine, or a finding in full. Office files and PDFs are downloaded instead. |
 | `annotate` | Attach a note to a file or finding. The file is never changed. |
 | `publish_finding` | Broadcast to every machine, or to named ones. |
-| `search_findings` | Search findings and handovers sent to this machine, including the text of text documents. |
+| `search_findings` | Search findings and handovers sent to this machine, including the text of text documents. Long ones are shortened. |
 | `hand_over` | Send documents of any type, a note, or a pointer to a pushed Git branch to one machine or all of them. The receiver reads or saves them. |
 | `send_message`, `check_inbox` | Talk to one machine, one agent, or all. |
 | `ask_private` | Ask about files that are not shared. The question waits on the main PC, where an agent proposes an answer with `answer_private` and the hub holds it until you approve. |
 
 `add-machine <name> --isolated` is for experiments: that box can publish, but receives only replies to its own messages.
+
+Agents don't have to think of searching. In Claude Code and Copilot CLI, a new session gets the titles of the latest 20 findings from other machines. While the agent works, the hub compares your prompts, its web searches and the errors of failed commands with the findings, and names up to two that match, each once per session. It matches words, not meaning, so it misses findings that describe the same thing differently. Isolated machines get none of this.
 
 Findings are also saved as Markdown in `~\.context-bridge\findings`.
 
@@ -64,7 +66,7 @@ Every tool takes an optional `agent` (letters, digits, `_ . -`, default `default
 | Tool | Inputs (`?` = optional) |
 |---|---|
 | `list_files` | `path?` |
-| `read_file` | `path` (`share/file` or `document:<id>`), `offset?`, `limit?` |
+| `read_file` | `path` (`share/file` or `finding:<id>` or `document:<id>`), `offset?`, `limit?` |
 | `annotate` | `file` or `finding` (finding or handover id), `line?`, `note` |
 | `publish_finding` | `title`, `body`, `evidence?`, `confidence?` (low, medium, high), `tags?`, `to?` (list, default `["all"]`) |
 | `hand_over` | `title`, `note`, `to` (list), and at least one of `uploads?` (list of document numbers), `texts?` (list of `{name, text}`), `git?` (`{repo, branch, commit?}`); `tags?` |
@@ -94,7 +96,7 @@ This prints one JSON object per line, oldest first. It works while the hub is ru
 {"id":7,"at":"2026-12-27T17:40:00.000Z","machine":"devbox-1","agent":"claude","action":"hand_over","detail":"Treatment B -> devbox-2","item":12,"allowed":true,"error":null,"client":"..."}
 ```
 
-- `action` is the tool name, or `upload`, `download`, `notice` (a hook told a session about new items), `approve`, `deny`, `pair` (a devbox asked to join; `machine` is null), `join` (a devbox got its token), or `connect` (an unknown token was refused; `machine` is null).
+- `action` is the tool name, or `upload`, `download`, `notice` (a hook told a session about new items), `recent` (it listed recent findings at the start of a session), `hint` (it pointed to findings that match the work), `approve`, `deny`, `pair` (a devbox asked to join; `machine` is null), `join` (a devbox got its token), or `connect` (an unknown token was refused; `machine` is null).
 - `item` is the id of what the call created or answered. A `check_inbox` entry that returned something has the detail `items 12, 11`, so sending and receiving can be matched by id.
 - `client` is the caller's user agent, as claimed by the caller. `agent` is also self-declared. `machine` is proven by the token.
 - Without `--after` you get the latest entries.

@@ -243,6 +243,19 @@ fn render(s: &Session, item: &Item) -> Result<String> {
     Ok(parts.join("\n\n"))
 }
 
+/// A search result: whole when short, otherwise an extract and how to read the rest.
+fn summary(s: &Session, item: &Item) -> Result<String> {
+    let full = render(s, item)?;
+    if full.chars().count() <= 1500 {
+        return Ok(full);
+    }
+    let extract: String = item.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect();
+    Ok(format!(
+        "[{id}] {}: {}\n{} from {}/{}\n\n{extract}...\n\n[Extract. Read all of it with read_file, path \"finding:{id}\".]",
+        item.kind.name(), item.title, iso(item.at), item.from_machine, item.from_agent, id = item.id
+    ))
+}
+
 fn render_all(s: &Session, items: &[Item]) -> Result<String> {
     Ok(items.iter().map(|i| render(s, i)).collect::<Result<Vec<_>>>()?.join("\n\n---\n\n"))
 }
@@ -297,12 +310,23 @@ impl BridgeTool for ReadFile {
     const NAME: &'static str = "read_file";
     const READ_ONLY: bool = true;
     fn description(_: &Config) -> String {
-        "Read a permitted text file from the main PC, or a handed-over document by its \"document:<id>\", with any notes other agents attached to it.".into()
+        "Read a permitted text file from the main PC, a finding or handover by its \"finding:<id>\", or a handed-over document by its \"document:<id>\", with any notes other agents attached to it.".into()
     }
     fn detail(&self) -> String {
         self.path.clone()
     }
     fn run(self, s: &Session) -> Result<Outcome> {
+        if let Some(id) = self.path.strip_prefix("finding:").and_then(|id| id.parse::<i64>().ok()) {
+            let item = s.store.visible_item(id, s.reader())?.filter(|i| i.kind.is_kept()).with_context(|| format!("No finding {id}."))?;
+            let text = render(s, &item)?;
+            let total = text.split('\n').count();
+            let end = self.offset - 1 + self.limit;
+            let mut part = text.split('\n').skip(self.offset - 1).take(self.limit).collect::<Vec<_>>().join("\n");
+            if end < total {
+                part.push_str(&format!("\n\n[{total} lines in total. Continue with offset {}.]", end + 1));
+            }
+            return Ok(part.into());
+        }
         let document = self.path.strip_prefix("document:").and_then(|id| id.parse::<i64>().ok());
         let (real, name, meta, download) = match document {
             Some(id) => {
@@ -560,14 +584,17 @@ impl BridgeTool for SearchFindings {
     const NAME: &'static str = "search_findings";
     const READ_ONLY: bool = true;
     fn description(_: &Config) -> String {
-        "Search findings and handovers, including the text of handed-over documents, from every machine. Leave query empty for the most recent.".into()
+        "Search findings and handovers, including the text of handed-over documents, from every machine. Long ones are shortened; read_file with path \"finding:<id>\" gives the full text. Leave query empty for the most recent.".into()
     }
     fn detail(&self) -> String {
         self.query.clone().unwrap_or_default()
     }
     fn run(self, s: &Session) -> Result<Outcome> {
         let items = s.store.search(s.reader(), self.query.as_deref(), self.limit)?;
-        Ok(if items.is_empty() { "No matching findings.".to_owned() } else { render_all(s, &items)? }.into())
+        if items.is_empty() {
+            return Ok("No matching findings.".to_owned().into());
+        }
+        Ok(items.iter().map(|i| summary(s, i)).collect::<Result<Vec<_>>>()?.join("\n\n---\n\n").into())
     }
 }
 

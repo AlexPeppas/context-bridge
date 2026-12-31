@@ -1,5 +1,5 @@
 //! Findings, messages, annotations and the access log, in one SQLite file on the main PC.
-use std::{fs, io::{Read, Write}, path::{Path, PathBuf}, sync::{LazyLock, Mutex, MutexGuard}};
+use std::{collections::HashMap, fs, io::{Read, Write}, path::{Path, PathBuf}, sync::{LazyLock, Mutex, MutexGuard}};
 
 use anyhow::{Result, bail, ensure};
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -7,7 +7,7 @@ use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, named_params, params};
 use serde::Serialize;
 
-use crate::{config::{now, private_dir, private_file, random_bytes}, files::is_secret};
+use crate::{config::{now, private_dir, private_file, random_bytes}, files::is_secret, hints::keywords};
 
 const DAY: i64 = 86_400_000;
 const INBOX_DAYS: i64 = 14;
@@ -218,7 +218,10 @@ impl Store {
               id INTEGER PRIMARY KEY AUTOINCREMENT, item INTEGER REFERENCES items(id),
               machine TEXT NOT NULL, name TEXT NOT NULL, bytes INTEGER NOT NULL, at INTEGER NOT NULL);
             CREATE INDEX IF NOT EXISTS by_item ON documents(item);
-            CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title, body, evidence, tags);",
+            CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title, body, evidence, tags);
+            -- Matches word stems, for hints. Hinted findings are kept per session so that each is shown once.
+            CREATE VIRTUAL TABLE IF NOT EXISTS hint_index USING fts5(title, body, tags, tokenize = 'porter unicode61');
+            CREATE TABLE IF NOT EXISTS hints (machine TEXT, session TEXT, item INTEGER, at INTEGER, PRIMARY KEY (machine, session, item));",
         )?;
         // Columns added after the first version. Databases from the JavaScript version open unchanged.
         for (table, column, kind) in
@@ -228,6 +231,11 @@ impl Store {
                 db.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
             }
         }
+        // Findings published before this version, or by a version without hints.
+        db.execute_batch(
+            "INSERT INTO hint_index (rowid, title, body, tags) SELECT id, title, body, coalesce(tags, '') FROM items
+               WHERE kind IN ('finding', 'handover') AND id NOT IN (SELECT rowid FROM hint_index)",
+        )?;
         Ok(Store { home: home.into(), db: Mutex::new(db) })
     }
 
@@ -326,6 +334,10 @@ impl Store {
                     "INSERT INTO search (rowid,title,body,evidence,tags) VALUES (?,?,?,?,?)",
                     params![id, new.title, new.body, indexed.join("\n"), new.tags.join(" ")],
                 )?;
+                tx.execute(
+                    "INSERT INTO hint_index (rowid,title,body,tags) VALUES (?,?,?,?)",
+                    params![id, new.title, new.body, new.tags.join(" ")],
+                )?;
             }
             Ok(id)
         })?;
@@ -404,6 +416,77 @@ impl Store {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             if let Some(newest) = items.last() {
                 tx.execute("INSERT OR REPLACE INTO notices VALUES (?,?,?)", params![reader.machine, session, newest.id])?;
+            }
+            Ok(items)
+        })
+    }
+
+    /// The latest findings and handovers from other machines.
+    pub fn recent(&self, machine: &str, limit: usize) -> Result<Vec<Item>> {
+        let db = self.db();
+        let items = db
+            .prepare(&format!(
+                "SELECT * FROM items i WHERE i.kind IN ('finding', 'handover') AND i.from_machine <> :machine AND {VISIBLE}
+                 ORDER BY i.id DESC LIMIT :limit"
+            ))?
+            .query_map(named_params! {":machine": machine, ":agent": None::<&str>, ":isolated": false, ":limit": limit as i64}, Item::from_row)?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(items)
+    }
+
+    /// Up to two of other machines' findings that share at least two distinctive words with the text, one of them in the
+    /// title or tags. Each is returned once per session. `skip` holds ids the session is being told about anyway.
+    pub fn hints(&self, machine: &str, session: &str, text: &str, skip: &[i64]) -> Result<Vec<Item>> {
+        #[derive(Default)]
+        struct Match { words: usize, title: bool, score: f64 }
+
+        let words = keywords(text);
+        if words.len() < 2 {
+            return Ok(vec![]);
+        }
+        let mut found: HashMap<i64, Match> = HashMap::new();
+        {
+            let db = self.db();
+            let total: f64 = db.query_row("SELECT count(*) FROM hint_index", [], |r| r.get(0)).map(|n: i64| n as f64)?;
+            let mut query = db.prepare("SELECT rowid FROM hint_index WHERE hint_index MATCH ?")?;
+            let mut matching = |q: String| query.query_map([q], |r| r.get(0))?.collect::<rusqlite::Result<Vec<i64>>>();
+            for word in &words {
+                let ids = matching(format!("\"{word}\""))?;
+                if ids.is_empty() || ids.len() as f64 > (total * 0.05).max(3.0) {
+                    continue;
+                }
+                let in_title = matching(format!("{{title tags}} : \"{word}\""))?;
+                let weight = (1.0 + total / ids.len() as f64).ln();
+                for id in ids {
+                    let title = in_title.contains(&id);
+                    let m = found.entry(id).or_default();
+                    m.words += 1;
+                    m.title |= title;
+                    m.score += if title { 2.0 * weight } else { weight };
+                }
+            }
+        }
+        let mut ranked: Vec<_> = found.into_iter().filter(|(id, m)| m.words > 1 && m.title && !skip.contains(id)).collect();
+        if ranked.is_empty() {
+            return Ok(vec![]);
+        }
+        ranked.sort_by(|(a, x), (b, y)| y.score.total_cmp(&x.score).then(a.cmp(b)));
+        self.write(|tx| {
+            tx.execute("DELETE FROM hints WHERE at < ?", [now() - 30 * DAY])?;
+            let mut query = tx.prepare(&format!(
+                "SELECT * FROM items i WHERE i.id = :id AND i.from_machine <> :machine AND {VISIBLE}
+                   AND NOT EXISTS (SELECT 1 FROM hints h WHERE h.machine = :machine AND h.session = :session AND h.item = i.id)"
+            ))?;
+            let mut items = Vec::new();
+            for (id, _) in ranked {
+                let row = named_params! {":id": id, ":machine": machine, ":session": session, ":agent": None::<&str>, ":isolated": false};
+                items.extend(query.query_row(row, Item::from_row).optional()?);
+                if items.len() == 2 {
+                    break;
+                }
+            }
+            for item in &items {
+                tx.execute("INSERT INTO hints VALUES (?,?,?,?)", params![machine, session, item.id, now()])?;
             }
             Ok(items)
         })

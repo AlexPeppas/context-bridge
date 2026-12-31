@@ -381,7 +381,7 @@ async function setupScript() {
   }
   const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
   assert.deepEqual([settings.model, settings.permissions, settings.hooks.PostToolUse[0]], ['opus', { allow: ['Read'] }, mine], 'existing Claude settings were changed');
-  assert.deepEqual(['SessionStart', 'UserPromptSubmit', 'PostToolUse'].map((e) => settings.hooks[e].length), [1, 1, 2], 'wrong number of hooks');
+  assert.deepEqual(['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure'].map((e) => settings.hooks[e].length), [1, 1, 2, 1], 'wrong number of hooks');
 
   const message = secret('notice');
   await main.call('send_message', { to: 'devbox-2', text: message });
