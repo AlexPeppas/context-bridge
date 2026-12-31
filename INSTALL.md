@@ -63,10 +63,9 @@ It connects to the main PC through the tunnel, trades the invite for this devbox
 - **Copilot CLI:** a user-level MCP server named `context-bridge`, and the same notices as `hooks\context-bridge.json` in `~\.copilot`. They need version 1.0.65 or later, preferably 1.0.111. The hooks send the hub the same kind of data as those for Claude Code.
 - **Codex:** a `[mcp_servers.context-bridge]` section in `config.toml`.
 - **`~\.context-bridge`:** settings and this machine's token. On the main PC it also holds the bridge program, findings, documents and log.
+- **A devbox that ran the program** also has a shortcut named `Context bridge` in its Startup folder. Delete it to stop the automatic connection.
 
 The token is stored in plain text in each of those places. `.\bridge remove-machine <name>` on the main PC revokes it at once.
-
-- **A devbox that ran the program** also has a shortcut named `Context bridge` in its Startup folder. Delete it to stop the automatic connection.
 
 ## Check it
 

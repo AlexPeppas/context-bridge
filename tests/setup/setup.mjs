@@ -70,8 +70,9 @@ const answers = async (port) => { try { return (await fetch(`http://127.0.0.1:${
 // Killed with its children, because on Windows the stand-in runs below a .cmd file.
 const kill = (pid) => { if (isWindows) spawnSync('taskkill', ['/pid', String(pid), '/t', '/f']); else try { process.kill(pid); } catch { /* gone */ } };
 const tunnels = () => said().filter((c) => c[0] === 'devtunnel' && c[1] === 'connect');
-const shortcut = isWindows && path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Context bridge.lnk');
-if (shortcut) assert.ok(!fs.existsSync(shortcut), 'This PC uses the bridge for real; stopping.');
+// Windows finds the Startup folder through USERPROFILE, so this is the throwaway one.
+const startup = at('home', 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
+if (isWindows) fs.mkdirSync(startup, { recursive: true });
 
 let hub;
 try {
@@ -99,7 +100,7 @@ try {
   assert.deepEqual(fs.readdirSync(box('setup')), [], 'the script with the token was left behind');
   assert.equal(fs.readFileSync(box('name.txt'), 'utf8'), 'devbox-7');
   assert.ok(fs.existsSync(box('bin', name)));
-  if (shortcut) assert.ok(fs.existsSync(shortcut), 'no shortcut in Startup');
+  if (isWindows) assert.deepEqual(fs.readdirSync(startup), ['Context bridge.lnk'], r.out);
   step('After "approve" in the hub window, it connects the agents and leaves no token behind');
 
   await until('the devbox reports', () => { hub.child.stdin.write('machines\n'); return /devbox-7 \(CPC-Test_1\): connected/.test(hub.out); }, 80);
@@ -127,7 +128,6 @@ try {
   await new Promise((r) => setTimeout(r, 2500));
   if (fs.existsSync(calls)) for (const c of tunnels()) kill(c.at(-1));
   if (hub) kill(hub.child.pid);
-  if (shortcut) fs.rmSync(shortcut, { force: true });
   await new Promise((r) => setTimeout(r, 500));
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
