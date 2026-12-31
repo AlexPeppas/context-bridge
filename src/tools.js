@@ -37,6 +37,15 @@ function render(store, r, port) {
     ...notes.map((n) => `Note by ${n.machine}/${n.agent}: ${n.note}`)].filter(Boolean).join('\n\n');
 }
 
+const EXTRACT = 400;
+/** A search result: whole when short, otherwise an extract and how to read the rest. */
+function summary(store, r, port) {
+  const full = render(store, r, port);
+  if (full.length <= 1500) return full;
+  const extract = r.body.replace(/\s+/g, ' ').slice(0, EXTRACT);
+  return `[${r.id}] ${r.kind}: ${r.title}\n${stamp(r)}\n\n${extract}...\n\n[Extract. Read all of it with read_file, path "finding:${r.id}".]`;
+}
+
 /** Turns "all", "devbox-2" or "devbox-2/agent" into recipients, or throws. */
 function recipients(config, targets) {
   return targets.map((t) => {
@@ -78,9 +87,18 @@ export function buildServer({ config, store, machine, client, logged = new Set()
         : 'Nothing is shared here.';
     }, true);
 
-  tool('read_file', 'Read a permitted text file from the main PC, or a handed-over document by its "document:<id>", with any notes other agents attached to it.',
+  tool('read_file', 'Read a permitted text file from the main PC, a finding or handover by its "finding:<id>", or a handed-over document by its "document:<id>", with any notes other agents attached to it.',
     { path: z.string(), offset: z.number().int().min(1).default(1).describe('First line'), limit: z.number().int().min(1).max(5000).default(2000), agent: agentArg },
     (a) => a.path, ({ path, offset, limit }) => {
+      const findingId = Number(/^finding:(\d+)$/.exec(path)?.[1]);
+      if (findingId) {
+        const item = store.item(findingId);
+        if (!['finding', 'handover'].includes(item?.kind) || !store.canSee(findingId, machine, isolated)) throw new Error(`No finding ${findingId}.`);
+        const lines = render(store, item, config.port).split('\n');
+        const end = offset - 1 + limit;
+        return lines.slice(offset - 1, end).join('\n')
+          + (end < lines.length ? `\n\n[${lines.length} lines in total. Continue with offset ${end + 1}.]` : '');
+      }
       const docId = /^document:(\d+)$/.exec(path)?.[1];
       let f;
       if (docId) {
@@ -162,11 +180,11 @@ export function buildServer({ config, store, machine, client, logged = new Set()
       return { item: id, text: `Handover ${id} sent to ${to.join(', ')} with ${documents.length} document(s)${git ? ' and a git pointer' : ''}.` };
     });
 
-  tool('search_findings', 'Search findings and handovers, including the text of handed-over documents, from every machine. Leave query empty for the most recent.',
+  tool('search_findings', 'Search findings and handovers, including the text of handed-over documents, from every machine. Long ones are shortened; read_file with path "finding:<id>" gives the full text. Leave query empty for the most recent.',
     { query: z.string().optional(), limit: z.number().int().min(1).max(50).default(10), agent: agentArg },
     (a) => a.query ?? '', ({ query, limit }) => {
       const rows = store.search({ query, machine, isolated, limit });
-      return rows.length ? rows.map((r) => render(store, r, config.port)).join('\n\n---\n\n') : 'No matching findings.';
+      return rows.length ? rows.map((r) => summary(store, r, config.port)).join('\n\n---\n\n') : 'No matching findings.';
     }, true);
 
   tool('send_message', 'Send a message to one machine, one agent, or "all". Use publish_finding for knowledge worth keeping.',

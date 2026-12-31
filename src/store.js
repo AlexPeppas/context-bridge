@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { isSecret } from './files.js';
+import { keywords } from './hints.js';
 
 const DAY = 86_400_000;
 const INDEXED_TEXT = 200_000; // bytes of each document that search covers
@@ -47,6 +48,9 @@ export function openStore(home) {
       machine TEXT NOT NULL, name TEXT NOT NULL, bytes INTEGER NOT NULL, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS by_item ON documents(item);
     CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title, body, evidence, tags);
+    -- Matches word stems, for hints. Hinted findings are kept per session so that each is shown once.
+    CREATE VIRTUAL TABLE IF NOT EXISTS hint_index USING fts5(title, body, tags, tokenize = 'porter unicode61');
+    CREATE TABLE IF NOT EXISTS hints (machine TEXT, session TEXT, item INTEGER, at INTEGER, PRIMARY KEY (machine, session, item));
   `);
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const get = (sql, ...a) => db.prepare(sql).get(...a);
@@ -55,6 +59,9 @@ export function openStore(home) {
   for (const [table, column, type] of [['items', 'git', 'TEXT'], ['log', 'agent', 'TEXT'], ['log', 'item', 'INTEGER'], ['log', 'error', 'TEXT'], ['log', 'client', 'TEXT']]) {
     if (!all(`PRAGMA table_info(${table})`).some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   }
+  // Findings published before this version, or by a version without hints.
+  db.exec(`INSERT INTO hint_index (rowid, title, body, tags) SELECT id, title, body, coalesce(tags, '') FROM items
+    WHERE kind IN ('finding', 'handover') AND id NOT IN (SELECT rowid FROM hint_index)`);
   const documentPath = (id) => path.join(home, 'documents', String(id));
   const documentText = (id) => {
     const fd = fs.openSync(documentPath(id), 'r');
@@ -114,6 +121,7 @@ export function openStore(home) {
           const docs = documents.map((d) => `${get('SELECT name FROM documents WHERE id = ?', d).name}\n${documentText(d)}`);
           run('INSERT INTO search (rowid,title,body,evidence,tags) VALUES (?,?,?,?,?)',
             lastInsertRowid, title, body, [evidence, git, ...docs].filter(Boolean).join('\n'), tags.join(' '));
+          run('INSERT INTO hint_index (rowid,title,body,tags) VALUES (?,?,?,?)', lastInsertRowid, title, body, tags.join(' '));
         }
         return Number(lastInsertRowid);
       });
@@ -156,6 +164,51 @@ export function openStore(home) {
       });
     },
 
+    /** The latest findings and handovers from other machines. */
+    recent({ machine, limit }) {
+      return all(`SELECT i.* FROM items i WHERE i.kind IN ('finding', 'handover') AND i.from_machine <> :machine AND ${VISIBLE}
+        ORDER BY i.id DESC LIMIT :limit`, { machine, agent: null, isolated: 0, limit });
+    },
+    /**
+     * Other machines' findings that share at least two distinctive words with the text, one of them in the title or tags.
+     * Each is returned once per session. `skip` holds ids the session is being told about anyway.
+     */
+    hints({ machine, session, text, skip = [], limit = 2 }) {
+      const words = keywords(text);
+      if (words.length < 2) return [];
+      const total = get('SELECT count(*) AS n FROM hint_index').n;
+      const common = Math.max(3, total * 0.05);
+      const scores = new Map();
+      const matching = db.prepare("SELECT rowid AS id FROM hint_index WHERE hint_index MATCH ?");
+      for (const word of words) {
+        const ids = matching.all(`"${word}"`).map((r) => r.id);
+        if (!ids.length || ids.length > common) continue;
+        const inTitle = new Set(matching.all(`{title tags} : "${word}"`).map((r) => r.id));
+        const weight = Math.log(1 + total / ids.length);
+        for (const id of ids) {
+          const s = scores.get(id) ?? { words: 0, title: false, score: 0 };
+          s.words++;
+          s.title ||= inTitle.has(id);
+          s.score += inTitle.has(id) ? 2 * weight : weight;
+          scores.set(id, s);
+        }
+      }
+      const ranked = [...scores].filter(([id, s]) => s.words > 1 && s.title && !skip.includes(id)).sort((a, b) => b[1].score - a[1].score);
+      if (!ranked.length) return [];
+      return tx(() => {
+        run('DELETE FROM hints WHERE at < ?', Date.now() - 30 * DAY);
+        const rows = [];
+        for (const [id] of ranked) {
+          const row = get(`SELECT i.* FROM items i WHERE i.id = :id AND i.from_machine <> :machine AND ${VISIBLE}
+            AND NOT EXISTS (SELECT 1 FROM hints h WHERE h.machine = :machine AND h.session = :session AND h.item = i.id)`,
+          { id, machine, session, agent: null, isolated: 0 });
+          if (row) rows.push(row);
+          if (rows.length === limit) break;
+        }
+        for (const r of rows) run('INSERT INTO hints VALUES (?,?,?,?)', machine, session, r.id, Date.now());
+        return rows;
+      });
+    },
     search({ query, machine, isolated, limit = 10 }) {
       const scope = { machine, agent: null, isolated: isolated ? 1 : 0, limit };
       const from = `FROM items i ${query ? 'JOIN search s ON s.rowid = i.id' : ''}

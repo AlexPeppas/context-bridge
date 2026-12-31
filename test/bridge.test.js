@@ -97,6 +97,17 @@ test('a broadcast reaches every other machine once per agent, and is searchable'
   assert.ok(fs.readdirSync(path.join(home, 'findings')).some((f) => f.includes('treatment-a-fails')));
 });
 
+test('a long finding is shortened in search and read in full by its id, only where it is visible', async () => {
+  const sent = await call('box1', 'publish_finding', { title: 'Long capybara report', body: `${'word '.repeat(600)}\nthe end`, to: ['devbox-2'] });
+  const id = /\d+/.exec(sent.text)[0];
+  const found = (await call('box2', 'search_findings', { query: 'capybara' })).text;
+  assert.ok(found.length < 1000 && found.includes(`finding:${id}`), found);
+  assert.match((await call('box2', 'read_file', { path: `finding:${id}` })).text, /the end/);
+  assert.match((await call('box2', 'read_file', { path: `finding:${id}`, limit: 1 })).text, /Continue with offset 2/);
+  assert.ok((await call('main', 'read_file', { path: `finding:${id}` })).error);
+  assert.match((await call('box2', 'check_inbox')).text, /the end/, 'the inbox keeps full text');
+});
+
 test('a finding sent to one machine is hidden from the rest', async () => {
   const id = Number((await call('box1', 'publish_finding', { title: 'zebra only', body: 'b', to: ['main-pc'] })).text.match(/\d+/)[0]);
   assert.match((await call('main', 'search_findings', { query: 'zebra' })).text, /zebra only/);
