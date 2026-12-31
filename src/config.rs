@@ -33,6 +33,9 @@ pub struct Machine {
     pub token_hash: String,
     #[serde(default)]
     pub isolated: bool,
+    /// What the status page calls it. The machine's name stays its identity everywhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -160,7 +163,8 @@ pub fn add_machine(home: &Path, name: &str, isolated: bool) -> Result<String> {
     check_name("Machine", name)?;
     let mut config = Config::load(home)?;
     let token = URL_SAFE_NO_PAD.encode(random_bytes::<32>());
-    config.machines.insert(name.into(), Machine { token_hash: hash(&token), isolated });
+    let label = config.machines.get(name).and_then(|m| m.label.clone());
+    config.machines.insert(name.into(), Machine { token_hash: hash(&token), isolated, label });
     config.save(home)?;
     Ok(token)
 }
@@ -190,6 +194,15 @@ pub fn redeem_invite(home: &Path, code: &str) -> Result<Option<Joined>> {
     }
     let token = add_machine(home, &invite.machine, invite.isolated)?;
     Ok(Some(Joined { machine: invite.machine, token }))
+}
+
+/// Sets the display name of a machine, or clears it when `label` is blank.
+pub fn set_label(home: &Path, name: &str, label: &str) -> Result<()> {
+    let label = label.trim();
+    ensure!(label.chars().count() <= 40 && crate::plain(label) == label && !label.contains(['\n', '\t']), "A display name is one line of up to 40 characters.");
+    let mut config = Config::load(home)?;
+    config.machines.get_mut(name).with_context(|| format!("No machine named {name}."))?.label = (!label.is_empty()).then(|| label.into());
+    config.save(home)
 }
 
 pub fn remove_machine(home: &Path, name: &str) -> Result<()> {

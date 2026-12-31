@@ -1,0 +1,93 @@
+:root {
+  --paper: #f7f1e4; --side: #efe7d6; --bubble: #fffbf2; --own: #e3d9c3; --ink: #2b2620; --soft: #6b6152;
+  --line: #e0d6c1; --pick: #e2d7c0; --accent: #a8431f; --on-accent: #fffaf0; --note: #f3dfb0;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --paper: #181613; --side: #1f1c18; --bubble: #28241f; --own: #3a342b; --ink: #ede4d3; --soft: #a89d8b;
+  --line: #312c25; --pick: #332d25; --accent: #f0946a; --on-accent: #201108; --note: #463a1f;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0; display: grid; grid-template-columns: 330px minmax(0, 1fr); background: var(--paper); color: var(--ink);
+  font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, p { margin: 0; }
+
+/* the list of machines */
+aside { background: var(--side); display: flex; flex-direction: column; min-height: 0; height: 100vh; }
+aside > header { display: flex; align-items: center; justify-content: space-between; padding: 22px 16px 14px 24px; }
+h1 { font-size: 24px; font-weight: 650; letter-spacing: -.01em; }
+#theme { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: var(--soft); }
+#theme:hover { background: var(--pick); color: var(--ink); }
+#pending { margin: 0 16px 10px; padding: 10px 14px; border-radius: 14px; background: var(--note); font-size: 14px; }
+nav { overflow-y: auto; padding: 0 10px 16px; }
+.person { width: 100%; display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 1px 12px; align-items: center; padding: 11px 14px; border-radius: 18px; }
+.person:hover { background: color-mix(in srgb, var(--pick) 55%, transparent); }
+.person[aria-current="true"] { background: var(--pick); }
+.person .face { grid-row: span 2; }
+.person .line { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.person time, .person .count { flex: none; }
+.person .name { font-weight: 600; }
+.person .name, .person .last { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person .last, .person time { color: var(--soft); font-size: 13.5px; }
+.person.new .last { color: var(--ink); }
+.person .count { min-width: 21px; padding: 0 6px; border-radius: 11px; background: var(--accent); color: var(--on-accent); font-size: 12.5px; font-weight: 650; line-height: 21px; text-align: center; }
+
+/* a machine's face: awake while it is connected, asleep when it is not */
+.face { width: 46px; height: 46px; display: block; flex: none; }
+.face .eye { fill: none; stroke: #221d17; stroke-width: 3.4; stroke-linecap: round; }
+.face.asleep { opacity: .62; }
+.face.small { width: 30px; height: 30px; }
+
+/* the conversation */
+main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
+#who { display: flex; align-items: center; gap: 14px; padding: 16px 32px; border-bottom: 1px solid var(--line); min-height: 79px; }
+#who h2 { font-size: 18px; font-weight: 650; line-height: 1.3; }
+#who p { color: var(--soft); font-size: 13.5px; }
+#back { display: none; width: 40px; height: 40px; font-size: 22px; text-align: center; }
+#thread { flex: 1; overflow-y: auto; padding: 12px 32px 36px; display: flex; flex-direction: column; }
+#thread > :first-child { margin-top: auto; }
+.day, .fresh { align-self: center; margin: 22px 0 8px; color: var(--soft); font-size: 13px; }
+.fresh { align-self: stretch; display: flex; align-items: center; gap: 12px; color: var(--accent); font-weight: 600; }
+.fresh::before, .fresh::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .35; }
+.row { display: grid; grid-template-columns: 30px minmax(0, max-content); gap: 0 10px; max-width: min(680px, 88%); margin-top: 14px; }
+.row.own { align-self: flex-end; grid-template-columns: minmax(0, max-content); }
+.row .face { align-self: end; }
+.by, .seen { font-size: 13px; color: var(--soft); }
+.by { grid-column: -2; padding: 0 14px 3px; }
+.seen { grid-column: -2; padding: 4px 14px 0; }
+.own .seen { text-align: right; }
+.bubble { grid-column: -2; background: var(--bubble); border-radius: 20px 20px 20px 6px; padding: 11px 16px 12px; overflow-wrap: anywhere; min-width: 0; }
+.own .bubble { background: var(--own); border-radius: 20px 20px 6px 20px; justify-self: end; }
+.title { font-weight: 620; margin-bottom: 3px; }
+.text { white-space: pre-wrap; }
+.text code, .branch { font-family: "Cascadia Mono", Consolas, ui-monospace, monospace; font-size: .9em; }
+.text code { background: color-mix(in srgb, var(--ink) 9%, transparent); border-radius: 5px; padding: 1px 5px; }
+.quote { display: block; width: 100%; color: var(--soft); font-size: 13.5px; margin-bottom: 7px; padding: 6px 11px; border-radius: 11px; background: color-mix(in srgb, var(--ink) 6%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.things { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.thing { display: inline-flex; align-items: center; gap: 7px; border: 1px solid color-mix(in srgb, var(--ink) 20%, transparent); border-radius: 11px; padding: 4px 11px; font-size: 13.5px; }
+.more { color: var(--accent); font-weight: 600; font-size: 14px; margin-top: 7px; padding: 3px 0; }
+.empty { margin: auto; text-align: center; color: var(--soft); max-width: 34ch; }
+.empty .face { width: 88px; height: 88px; margin: 0 auto 16px; }
+#notice { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: calc(100vw - 32px); background: var(--ink); color: var(--paper); border-radius: 16px; padding: 12px 20px; }
+
+@media (max-width: 760px) {
+  body { grid-template-columns: minmax(0, 1fr); }
+  body:not(.reading) main, body.reading aside { display: none; }
+  #back { display: block; }
+  #who { padding: 14px 16px; }
+  #thread { padding: 8px 14px 28px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .face .eye { animation: blink 7s infinite; transform-box: fill-box; transform-origin: center; }
+  .face.asleep .eye { animation: none; }
+  .row.arrived { animation: arrive .3s ease-out; }
+}
+@keyframes blink { 0%, 96%, 100% { transform: scaleY(1); } 98% { transform: scaleY(.1); } }
+@keyframes arrive { from { opacity: 0; transform: translateY(10px); } }
