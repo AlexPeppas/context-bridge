@@ -356,7 +356,7 @@ async function setupScript() {
   const drive = path.parse(user).root.replace(/[\\/]$/, '');
   const replaced = {
     PATH: [bin, ...(isWindows ? [`${process.env.SystemRoot}\\System32`, `${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0`] : ['/usr/bin', '/bin'])].join(path.delimiter),
-    HOME: user, USERPROFILE: user, HOMEDRIVE: drive, HOMEPATH: user.slice(drive.length), CLAUDE_CONFIG_DIR: claudeDir,
+    HOME: user, USERPROFILE: user, HOMEDRIVE: drive, HOMEPATH: user.slice(drive.length), CLAUDE_CONFIG_DIR: claudeDir, COPILOT_HOME: path.join(user, '.copilot'),
   };
   // Windows ignores case in variable names, so drop "Path" before adding "PATH".
   const kept = Object.entries(process.env).filter(([k]) => !Object.hasOwn(replaced, k.toUpperCase()));
@@ -386,12 +386,22 @@ async function setupScript() {
   const message = secret('notice');
   await main.call('send_message', { to: 'devbox-2', text: message });
   const since = ev.mark();
-  const { command } = settings.hooks.PostToolUse[1].hooks[0];
-  const input = JSON.stringify({ session_id: run, hook_event_name: 'PostToolUse' });
-  const hook = isWindows ? ps(['-Command', command], input) : spawnSync('sh', ['-c', command], { env: testEnv, encoding: 'utf8', input });
-  assert.ok(hook.stdout.includes(message), `The hook did not announce the message: ${hook.stdout}${hook.stderr}`);
+  const fire = (command, input) => {
+    const args = { env: testEnv, encoding: 'utf8', input: JSON.stringify(input) };
+    const r = isWindows ? ps(['-Command', command], args.input) : spawnSync('sh', ['-c', command], args);
+    assert.ok(r.status === 0 && r.stdout.includes(message), `The hook did not announce the message: ${r.stdout}${r.stderr}`);
+    return JSON.parse(r.stdout);
+  };
+  fire(settings.hooks.PostToolUse[1].hooks[0].command, { session_id: run, hook_event_name: 'PostToolUse' });
   logged(since, box2, 'notice', true, run);
-  return `Ran in ${path.basename(shell)}; the installed hook announced a new message`;
+
+  const copilot = JSON.parse(fs.readFileSync(path.join(user, '.copilot', 'hooks', 'context-bridge.json'), 'utf8'));
+  assert.deepEqual(Object.keys(copilot.hooks).sort(), ['postToolUse', 'sessionStart', 'userPromptSubmitted']);
+  assert.equal(copilot.version, 1);
+  const [entry] = copilot.hooks.postToolUse;
+  assert.ok(fire(entry[isWindows ? 'powershell' : 'bash'], { sessionId: `copilot-${run}` }).additionalContext, 'Copilot needs the text at the top level');
+  logged(since, box2, 'notice', true, `copilot-${run}`);
+  return `Ran in ${path.basename(shell)}; the installed Claude and Copilot hooks announced a new message`;
 }
 
 /**

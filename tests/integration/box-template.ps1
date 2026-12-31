@@ -1,4 +1,5 @@
-# Context bridge integration test, devbox side. Made by "itest.mjs setup" on the main PC.
+# Context bridge integration test, one machine's side. Made by "itest.mjs setup" on the main PC,
+# where "itest.mjs run" starts the main PC's own copy. On a devbox:
 #
 #   powershell -ExecutionPolicy Bypass -File .\itest-<box>.ps1
 #
@@ -195,13 +196,16 @@ function Disconnect-Box {
     try {
       $token = [regex]::Match([IO.File]::ReadAllText($savedCurl), 'Bearer ([^"\s]+)').Groups[1].Value
       $port = $Config.port
-      $devbox = Join-Path $BridgeDir 'devbox.json'
-      if (Test-Path -LiteralPath $devbox) { $port = ([IO.File]::ReadAllText($devbox) | ConvertFrom-Json).port }
+      # install.ps1 keeps the port in config.json on the main PC and in devbox.json on a devbox.
+      foreach ($f in 'config.json', 'devbox.json') {
+        $f = Join-Path $BridgeDir $f
+        if (Test-Path -LiteralPath $f) { $port = ([IO.File]::ReadAllText($f) | ConvertFrom-Json).port }
+      }
       $text = $BridgeSetup -replace "(?m)^\`$token = '.*'", "`$token = '$token'" -replace '(?m)^\$port = \d+', "`$port = $port"
       Invoke-BridgeSetup $text | Out-Null
       Say 'Connected this box to your normal bridge again.'
     }
-    catch { Write-Warning "Your normal bridge was not fully reconnected: $($_.Exception.Message) Run install.ps1 devbox again; it needs no new invite." }
+    catch { Write-Warning "Your normal bridge was not fully reconnected: $($_.Exception.Message) Run install.ps1 $(if ($Config.isMain) { 'main' } else { 'devbox' }) again; it needs no new invite." }
     Copy-Item -LiteralPath $savedCurl $curlFile -Force
   }
   else { Remove-Item -LiteralPath $curlFile -Force -ErrorAction SilentlyContinue }
@@ -218,11 +222,13 @@ function Disconnect-Box {
 
 # ---- the test ---------------------------------------------------------------
 
-function Test-Box {
-  $next = $Run.next.name
-  $prev = $Run.prev.name
+# Titles say who sent an item, and each target gets its own entry in the report.
+function Test-Machine {
   $id = $Run.run
-  $share = "itest-$($Config.name)"
+  $own = $Config.name
+  $share = "itest-$own"
+  $others = @($Run.others | ForEach-Object { $_.name })
+  foreach ($o in $others) { $Report.got[$o] = @{} }
 
   Step 'permitted' 'read a permitted file on the main PC' {
     $Report.permitted = Get-TextHash (Get-Value (Send-Tool 'read_file' @{ path = "$share/permitted.txt" }))
@@ -234,21 +240,25 @@ function Test-Box {
     $Report.dataSha = Get-Sha $out
   }
   Step 'refused' 'get refused for files that are not shared' {
-    foreach ($p in "itest-$next/permitted.txt", "$share/../$next/permitted.txt", "$share/.env") {
-      if (-not (Invoke-Tool 'read_file' @{ path = $p }).Ok) { $Report.refused++ }
+    $tries = @("$share/../$($others[0])/permitted.txt", "$share/.env")
+    # The main PC may read every share, so only a devbox can be refused another machine's.
+    if (-not $Config.isMain) { $tries += "itest-$($others[0])/permitted.txt" }
+    foreach ($p in $tries) { if (-not (Invoke-Tool 'read_file' @{ path = $p }).Ok) { $Report.refused++ } }
+    if (-not $Config.isMain) {
+      if ((Invoke-Hub $Config.token (Join-Path $Work 'refused.bin') @("$Base/files?path=itest-$($others[0])/data.bin")) -eq '404') { $Report.refused++ }
+      $tries += 'download'
     }
-    if ((Invoke-Hub $Config.token (Join-Path $Work 'refused.bin') @("$Base/files?path=itest-$next/data.bin")) -eq '404') { $Report.refused++ }
-    if ($Report.refused -ne 4) { throw "Only $($Report.refused) of 4 were refused." }
+    if ($Report.refused -ne $tries.Count) { throw "Only $($Report.refused) of $($tries.Count) were refused." }
   }
 
-  Step 'send-finding' "publish a finding to $next and a broadcast" {
-    Send-Tool 'publish_finding' @{ title = "itest $id finding $($Config.name)"; body = "itest-value:$(New-Value)"; to = @($next); agent = $Me } | Out-Null
-    Send-Tool 'publish_finding' @{ title = "itest $id broadcast $($Config.name)"; body = "itest-value:$(New-Value)"; agent = $Me } | Out-Null
+  Step 'send-finding' "publish a finding to $($others -join ', ') and a broadcast" {
+    Send-Tool 'publish_finding' @{ title = "itest $id finding $own"; body = "itest-value:$(New-Value)"; to = $others; agent = $Me } | Out-Null
+    Send-Tool 'publish_finding' @{ title = "itest $id broadcast $own"; body = "itest-value:$(New-Value)"; agent = $Me } | Out-Null
   }
-  Step 'send-message' "send a message to $next" {
-    Send-Tool 'send_message' @{ to = $next; text = "itest $id message $($Config.name)`nitest-value:$(New-Value)"; agent = $Me } | Out-Null
+  Step 'send-message' "send a message to $($others -join ', ')" {
+    foreach ($o in $others) { Send-Tool 'send_message' @{ to = $o; text = "itest $id message $own`nitest-value:$(New-Value)"; agent = $Me } | Out-Null }
   }
-  Step 'send-document' "hand a document to $next" {
+  Step 'send-document' "hand a document to $($others -join ', ')" {
     $file = Join-Path $Work 'results.bin'
     [IO.File]::WriteAllBytes($file, (Get-RandomBytes 300000))
     $Report.sentDocument = Get-Sha $file
@@ -256,16 +266,16 @@ function Test-Box {
     $code = Invoke-Hub $Config.token $out @('-T', $file, "$Base/documents/")
     $answer = [IO.File]::ReadAllText($out)
     if ($code -ne '201' -or $answer -notmatch 'document (\d+)') { throw "Upload answered $code $answer" }
-    Send-Tool 'hand_over' @{ title = "itest $id handover $($Config.name)"; note = 'Integration test document.'; to = @($next); uploads = @([int]$Matches[1]); agent = $Me } | Out-Null
+    Send-Tool 'hand_over' @{ title = "itest $id handover $own"; note = 'Integration test document.'; to = $others; uploads = @([int]$Matches[1]); agent = $Me } | Out-Null
   }
   Step 'send-isolated' 'get refused when handing over to the isolated box' {
-    $r = Invoke-Tool 'hand_over' @{ title = "itest $id refused $($Config.name)"; note = 'Must be refused.'; to = @($Run.isolated); texts = @(@{ name = 'x.md'; text = 'x' }); agent = $Me }
+    $r = Invoke-Tool 'hand_over' @{ title = "itest $id refused $own"; note = 'Must be refused.'; to = @($Run.isolated); texts = @(@{ name = 'x.md'; text = 'x' }); agent = $Me }
     if ($r.Ok) { throw 'It was accepted.' }
   }
   if ($Run.repo) {
-    Step 'send-git' "push a branch and point $next to it" {
+    Step 'send-git' "push a branch and point $($others -join ', ') to it" {
       $dir = Join-Path $Work 'push'
-      $branch = "itest/$id-$($Config.name)"
+      $branch = "itest/$id-$own"
       $value = New-Value
       New-Item -ItemType Directory $dir | Out-Null
       [IO.File]::WriteAllText((Join-Path $dir 'result.txt'), $value, $Utf8)
@@ -282,35 +292,39 @@ function Test-Box {
       }
       $commit = (Invoke-Program { git -C $dir rev-parse HEAD }).Trim()
       $Report.gitSent = @{ commit = $commit; value = (Get-TextHash $value) }
-      Send-Tool 'hand_over' @{ title = "itest $id branch $($Config.name)"; note = 'Results are on this branch.'; to = @($next); git = @{ repo = $Run.repo; branch = $branch; commit = $commit }; agent = $Me } | Out-Null
+      Send-Tool 'hand_over' @{ title = "itest $id branch $own"; note = 'Results are on this branch.'; to = $others; git = @{ repo = $Run.repo; branch = $branch; commit = $commit }; agent = $Me } | Out-Null
     }
   }
-  Step 'question' 'ask about private files and get the answer' {
-    $text = Send-Tool 'ask_private' @{ question = "itest $id question $($Config.name)"; reason = 'Integration test'; agent = $Me }
-    if ($text -notmatch 'Question (\d+)') { throw "Unexpected answer: $text" }
-    $Report.answer = Get-TextHash (Get-Value (Wait-Match "(?m)^in reply to $($Matches[1])$" 'approved answer'))
+  if (-not $Config.isMain) {
+    Step 'question' 'ask about private files and get the answer' {
+      $text = Send-Tool 'ask_private' @{ question = "itest $id question $own"; reason = 'Integration test'; agent = $Me }
+      if ($text -notmatch 'Question (\d+)') { throw "Unexpected answer: $text" }
+      $Report.answer = Get-TextHash (Get-Value (Wait-Match "(?m)^in reply to $($Matches[1])$" 'approved answer'))
+    }
   }
 
-  foreach ($kind in 'finding', 'message') {
-    Step $kind "receive the $kind from $prev" { $Report[$kind] = Get-TextHash (Get-Value (Wait-Item $kind $prev)) }
-  }
-  Step 'broadcast' 'receive the broadcasts' { Wait-Item 'broadcast' $prev | Out-Null; Wait-Item 'broadcast' $next | Out-Null }
-  Step 'document' "receive the document from $prev" {
-    if ((Wait-Item 'handover' $prev) -notmatch 'document:(\d+)\s+results\.bin') { throw 'The handover lists no document.' }
-    $out = Join-Path $Work 'received.bin'
-    $code = Invoke-Hub $Config.token $out @("$Base/documents/$($Matches[1])")
-    if ($code -ne '200') { throw "Download answered $code" }
-    $Report.document = Get-Sha $out
-  }
-  if ($Run.repo) {
-    Step 'git' "fetch the branch that $prev pushed" {
-      if ((Wait-Item 'branch' $prev) -notmatch '(?m)^git: (\S+) branch (\S+) at ([0-9a-f]+)') { throw 'The handover has no Git pointer.' }
-      $repo = $Matches[1]; $branch = $Matches[2]
-      $dir = Join-Path $Work 'fetch'
-      $text = Invoke-Program { git init -q $dir; git -C $dir fetch -q --depth 1 $repo "refs/heads/$branch" }
-      if ($LASTEXITCODE) { throw "git fetch failed: $text" }
-      $commit = (Invoke-Program { git -C $dir rev-parse FETCH_HEAD }).Trim()
-      $Report.gitGot = @{ commit = $commit; value = (Get-TextHash (Invoke-Program { git -C $dir show FETCH_HEAD:result.txt }).Trim()) }
+  foreach ($from in $others) {
+    $got = $Report.got[$from]
+    foreach ($kind in 'finding', 'message', 'broadcast') {
+      Step "$kind-$from" "receive the $kind from $from" { $got[$kind] = Get-TextHash (Get-Value (Wait-Item $kind $from)) }
+    }
+    Step "document-$from" "receive the document from $from" {
+      if ((Wait-Item 'handover' $from) -notmatch 'document:(\d+)\s+results\.bin') { throw 'The handover lists no document.' }
+      $out = Join-Path $Work 'received.bin'
+      $code = Invoke-Hub $Config.token $out @("$Base/documents/$($Matches[1])")
+      if ($code -ne '200') { throw "Download answered $code" }
+      $got.document = Get-Sha $out
+    }
+    if ($Run.repo) {
+      Step "git-$from" "fetch the branch that $from pushed" {
+        if ((Wait-Item 'branch' $from) -notmatch '(?m)^git: (\S+) branch (\S+) at ([0-9a-f]+)') { throw 'The handover has no Git pointer.' }
+        $repo = $Matches[1]; $branch = $Matches[2]
+        $dir = Join-Path $Work "fetch-$from"
+        $text = Invoke-Program { git init -q $dir; git -C $dir fetch -q --depth 1 $repo "refs/heads/$branch" }
+        if ($LASTEXITCODE) { throw "git fetch failed: $text" }
+        $commit = (Invoke-Program { git -C $dir rev-parse FETCH_HEAD }).Trim()
+        $got.git = @{ commit = $commit; value = (Get-TextHash (Invoke-Program { git -C $dir show FETCH_HEAD:result.txt }).Trim()) }
+      }
     }
   }
 }
@@ -354,40 +368,56 @@ function Invoke-Agent([string]$prompt) {
   if ($text -notmatch 'exit code 0\s*$') { throw "$harness ended with an error: $text" }
 }
 
+# Waits for a finding or handover without marking it as read, so the agent is the one that receives it.
+function Wait-Search([string]$kind, [string]$from) {
+  $until = Get-WaitEnd
+  while ((Send-Tool 'search_findings' @{ query = $kind; limit = 50 }) -notmatch "(?m)^\[\d+\] \w+: itest $($Run.run) $kind $([regex]::Escape($from))$") {
+    if ((Get-Date) -gt $until) { throw "No $kind arrived from $from in time." }
+    Start-Sleep -Seconds 3
+  }
+}
+function New-Code { return (@(1..3 | ForEach-Object { 1000 + [BitConverter]::ToUInt16((Get-RandomBytes 2), 0) % 9000 }) -join '-') }
+
 function Test-Agent {
   $id = $Run.run
+  $own = $Config.name
   $agent = "$($Run.harness)-agent"
-  $next = $Run.next.name
-  $prev = $Run.prev.name
-  $share = "itest-$($Config.name)"
+  $share = "itest-$own"
+  $others = @($Run.others | ForEach-Object { $_.name })
+  $senders = @($Run.others | Where-Object { $_.harness -ne 'none' } | ForEach-Object { $_.name })
   $rules = "This is an integration test with made-up data. Use only the tools of the context-bridge MCP server, and pass agent $agent whenever a tool has an agent parameter."
   Step 'agent' "find $($Run.harness)" {
     if (-not (Get-Command $Run.harness -ErrorAction SilentlyContinue)) { throw "$($Run.harness) is not installed or not on PATH." }
     $Report.agentVersion = (Invoke-Program { & $Run.harness --version }).Trim()
   }
   if ($Report.errors['agent']) { return }
-  Step 'agent-send' "$($Run.harness) reads, publishes and hands over" {
-    Invoke-Agent ("$rules First read the file $share/agent-code.txt and publish a finding to $next titled itest $id agent-finding $($Config.name) whose body states the release code from that file. " +
-      "Then read the file $share/agent-note.md and hand it over to $next titled itest $id agent-handover $($Config.name), passing the full text of the note as a text document named note.md. Do both steps.")
+
+  # The scripts stop reading the inbox before any agent starts, so new items are left for the agents.
+  Step 'agents-start' 'wait until every machine is ready for the agents' {
+    Send-Tool 'publish_finding' @{ title = "itest $id scripts-done $own"; body = 'The agents can start.'; to = $others; agent = $Me } | Out-Null
+    foreach ($o in $others) { Wait-Search 'scripts-done' $o }
   }
-  if ($Run.prev.harness -eq 'none') { return }
-  Step 'agent-receive' "$($Run.harness) picks up what $prev left" {
-    # Looks without marking anything as read, so the agent is the one that receives it.
-    $until = Get-WaitEnd
-    while ((Send-Tool 'search_findings' @{ query = 'agent-handover'; limit = 50 }) -notmatch "handover: itest $id agent-handover $([regex]::Escape($prev))") {
-      if ((Get-Date) -gt $until) { throw "The agent on $prev handed nothing over." }
-      Start-Sleep -Seconds 5
-    }
-    Invoke-Agent ("$rules Check the inbox. It holds a finding and a handover from the agent on $prev, with agent-finding and agent-handover in their titles. " +
-      "Note the release code in the finding, then read the handed-over document note.md and note the follow-up code in it. " +
-      "Finally send a message to main-pc that contains both codes exactly as written.")
+  Step 'agent-send' "$($Run.harness) reads, publishes and hands over" {
+    # One code is in a file on the main PC. The other exists only on this machine until the agent hands it over.
+    $local = New-Code
+    $Report.localCode = Get-TextHash $local
+    $to = $others -join ' and '
+    Invoke-Agent ("$rules First read the file $share/agent-code.txt and publish one finding to $to titled itest $id agent-finding $own whose body states the release code from that file. " +
+      "Then hand over one text document named note.md to $to titled itest $id agent-handover $own, with the text: The follow-up code for $own is $local. Do both steps.")
+  }
+  if (-not $senders.Count) { return }
+  Step 'agent-receive' "$($Run.harness) picks up what $($senders -join ' and ') left, and replies" {
+    foreach ($o in $senders) { Wait-Search 'agent-handover' $o }
+    Invoke-Agent ("$rules Check the inbox. It holds a finding and a handover from the agent on each of these machines: $($senders -join ', '). Their titles contain agent-finding and agent-handover. " +
+      "For each of these machines, note the release code in its finding, then read its handed-over document note.md and note the follow-up code in it. " +
+      "Then send that machine a message that contains both of its codes exactly as written. Send one message per machine.")
   }
 }
 
-function New-Report { return @{ computer = [Environment]::MachineName; portOwner = Get-PortOwner; refused = 0; errors = @{} } }
+function New-Report { return @{ computer = [Environment]::MachineName; portOwner = Get-PortOwner; refused = 0; got = @{}; errors = @{} } }
 function Send-Report([string]$name, [string]$token) {
   foreach ($k in @($Report.errors.Keys)) { if ($Report.errors[$k].Length -gt 1500) { $Report.errors[$k] = $Report.errors[$k].Substring(0, 1500) } }
-  Send-Tool 'send_message' @{ to = 'main-pc'; text = "itest $($Run.run) done $name`n$($Report | ConvertTo-Json -Depth 5 -Compress)"; agent = $Me } $token | Out-Null
+  Send-Tool 'send_message' @{ to = 'main-pc'; text = "itest $($Run.run) done $name`n$($Report | ConvertTo-Json -Depth 6 -Compress)"; agent = $Me } $token | Out-Null
 }
 
 # ---- main -------------------------------------------------------------------
@@ -406,7 +436,7 @@ try {
     if (-not $told) { Say 'No answer yet. Start "node itest.mjs run" on the main PC, and check that the tunnel runs on both machines. Still trying...'; $told = $true }
     Start-Sleep -Seconds 5
   }
-  Say 'Hub reached through the tunnel.'
+  Say 'Hub reached.'
 
   $Run = Send-Tool 'read_file' @{ path = "itest-$($Config.name)/run.json" } | ConvertFrom-Json
   $Deadline = (Get-Date).AddMinutes($Run.waitMinutes)
@@ -414,7 +444,7 @@ try {
   if (-not $Config.isolatedOnly) {
     $Report = New-Report
     Step 'setup' 'run the bridge setup script' { Connect-Box }
-    Test-Box
+    Test-Machine
   }
   if ($Config.isolated) {
     $own = $Report

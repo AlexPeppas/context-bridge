@@ -90,7 +90,9 @@ impl Bridge {
         reply.text
     }
     async fn hook(&self, who: &str, session: &str) -> Value {
-        let body = json!({"session_id": session, "hook_event_name": "PostToolUse"});
+        self.hook_with(who, json!({"session_id": session, "hook_event_name": "PostToolUse"})).await
+    }
+    async fn hook_with(&self, who: &str, body: Value) -> Value {
         self.request(Method::POST, "/hook", self.token(who)).json(&body).send().await.unwrap().json().await.unwrap()
     }
     async fn join(&self, code: &str) -> Response {
@@ -264,6 +266,9 @@ async fn the_hook_announces_a_new_item_once_per_session() {
     has(first["hookSpecificOutput"]["additionalContext"].as_str().unwrap(), "hook me");
     assert_eq!(b.hook("box2", "s1").await, json!({}));
     assert_eq!(b.hook("box1", "s1").await, json!({}));
+    let copilot = json!({"sessionId": "s2", "prompt": "x"});
+    has(b.hook_with("box2", copilot.clone()).await["additionalContext"].as_str().unwrap(), "hook me");
+    assert_eq!(b.hook_with("box2", copilot).await, json!({}));
 }
 
 #[tokio::test]

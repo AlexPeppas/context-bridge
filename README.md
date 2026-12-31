@@ -37,7 +37,7 @@ To hand something over, on devbox-1: "Push this branch, then hand over plan.docx
 
 ## Update
 
-On the main PC, run `git pull` and `install.ps1 main`. It replaces the program and restarts the hub. Machines, shares and findings are kept, also when coming from the JavaScript version (0.4.3 or earlier). On a devbox, run `git pull` and `install.ps1 devbox` (no invite needed), then restart open agent sessions.
+On the main PC, run `git pull` and `install.ps1 main`. It replaces the program and restarts the hub. Machines, shares and findings are kept, also when coming from the JavaScript version (0.4.4 or earlier). On a devbox, run `git pull` and `install.ps1 devbox` (no invite needed), then restart open agent sessions.
 
 ## Approve private answers
 
@@ -109,7 +109,7 @@ For scripted tests: set `CONTEXT_BRIDGE_HOME` to an empty folder and use `init -
 - The hub holds every `answer_private` until you type `approve <question>` in the hub window. That covers answers sent the proper way: an agent on the main PC that ignores its instructions could still put private details in an ordinary message, or change the bridge's own files.
 - Tokens are stored in plain text in each machine's harness config. `remove-machine` revokes one immediately.
 - If the main PC sleeps or the hub stops, nothing is queued on the devboxes.
-- Only Claude Code sessions get new-item notices. Other harnesses see new items when they call `check_inbox`.
+- Claude Code and Copilot CLI sessions are told about new items at session start, on each prompt and after tool calls. An idle session is told at your next prompt. Codex sees new items when it calls `check_inbox`.
 - Files on a devbox cannot be read from elsewhere. The agent there has to hand them over.
 - A handed-over document is a copy, up to 100 MB. Later edits need a new handover. Copies stay in `~\.context-bridge\documents` on the main PC until you delete them.
 - The hub does not check that a branch in a handover was really pushed.
@@ -130,6 +130,6 @@ After every push to `main` that passes the tests, GitHub Actions puts the progra
 
 On Linux and macOS the program works, but the installer is only tested for Windows main PCs. There, build it, then use `bridge init`, `bridge hub`, `bridge set-tunnel` and `devtunnel host` by hand.
 
-The last JavaScript version is the tag `v0.4.3`. It uses the same data folder, so you can go back to it.
+The last JavaScript version is the tag `v0.4.4`. It uses the same data folder, so you can go back to it.
 
 [tests/integration](tests/integration/README.md) checks a main PC with real devboxes.

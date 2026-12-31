@@ -49,7 +49,7 @@ It connects to the main PC through the tunnel, trades the invite for this devbox
 ## What gets changed
 
 - **Claude Code:** a user-level MCP server named `context-bridge`, and three hooks in `settings.json` that announce new items. The previous file is kept as `settings.json.before-context-bridge`. The hooks send the hub each hook event, including tool output; the hub uses only the session id and event name and stores neither prompts nor tool output.
-- **Copilot CLI:** a user-level MCP server named `context-bridge`.
+- **Copilot CLI:** a user-level MCP server named `context-bridge`, and the same notices as `hooks\context-bridge.json` in `~\.copilot`. They need version 1.0.65 or later, preferably 1.0.111. The hooks send the hub the same kind of data as those for Claude Code.
 - **Codex:** a `[mcp_servers.context-bridge]` section in `config.toml`.
 - **`~\.context-bridge`:** settings and this machine's token. On the main PC it also holds the bridge program, findings, documents and log.
 
@@ -76,7 +76,7 @@ Run `powershell -ExecutionPolicy Bypass -File .\start.ps1` on that machine. Dev 
 
 - **The main PC did not answer:** check that it is awake, that the hub and tunnel windows are open, and that both machines use the same Dev Tunnels account.
 - **Calls go to a company proxy:** if `HTTP_PROXY` is set, also set `NO_PROXY` to include `127.0.0.1,localhost`.
-- **The PC blocks the bridge program:** it is not signed, so a company policy such as App Control, AppLocker or an antivirus rule may stop it. Ask whether it can be allowed. Do not try to get around the policy. The last JavaScript version runs on Node.js instead: `git checkout v0.4.3`, then follow its INSTALL.md. Both versions use the same data.
+- **The PC blocks the bridge program:** it is not signed, so a company policy such as App Control, AppLocker or an antivirus rule may stop it. Ask whether it can be allowed. Do not try to get around the policy. The last JavaScript version runs on Node.js instead: `git checkout v0.4.4`, then follow its INSTALL.md. Both versions use the same data.
 - **Port 8787 is taken:** on the main PC, install with `-Port <other>` the first time. Invites carry the port.
 
 ## Other systems or harnesses

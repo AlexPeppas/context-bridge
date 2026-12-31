@@ -5,25 +5,28 @@ import fs from 'node:fs';
 import http from 'node:http';
 const [harness, logFile] = process.argv.slice(2);
 const agent = `${harness}-agent`;
-const code = (t) => /\d{4}-\d{4}-\d{4}/.exec(t)?.[0] ?? 'no code seen';
+const code = (t) => /\d{4,5}-\d{4,5}-\d{4,5}/.exec(t)?.[0] ?? 'no code seen';
 
 /** The next tool call for a prompt, given the results so far, or null when finished. */
 function next(prompt, results) {
-  const send = /read the file (\S+) and publish a finding to (\S+) titled (itest \S+ agent-finding \S+) .* read the file (\S+) .* titled (itest \S+ agent-handover \S+),/.exec(prompt);
+  const send = /read the file (\S+) and publish one finding to (.+?) titled (itest \S+ agent-finding \S+) .* titled (itest \S+ agent-handover \S+), with the text: (.+?) Do both steps/.exec(prompt);
   if (send) {
-    const [, codeFile, to, title, noteFile, handover] = send;
+    const [, codeFile, targets, title, handover, text] = send, to = targets.split(' and ');
     return [
       () => ['read_file', { path: codeFile }],
-      () => ['publish_finding', { title, to: [to], body: `The release code is ${code(results[0])}.` }],
-      () => ['read_file', { path: noteFile }],
-      () => ['hand_over', { title: handover, to: [to], note: 'See note.md', texts: [{ name: 'note.md', text: results[2] }] }],
+      () => ['publish_finding', { title, to, body: `The release code is ${code(results[0])}.` }],
+      () => ['hand_over', { title: handover, to, note: 'See note.md', texts: [{ name: 'note.md', text }] }],
     ][results.length]?.() ?? null;
   }
+  const senders = /each of these machines: (.+?)\. Their/.exec(prompt)[1].split(', ');
   const inbox = (results[0] ?? '').split('\n\n---\n\n');
+  const from = (kind, name) => inbox.find((i) => i.split('\n')[0].endsWith(`${kind} ${name}`));
   return [
     () => ['check_inbox', {}],
-    () => ['read_file', { path: /document:\d+/.exec(inbox.find((i) => i.includes('agent-handover')))?.[0] ?? 'missing' }],
-    () => ['send_message', { to: 'main-pc', text: `Codes: ${code(inbox.find((i) => i.includes('agent-finding')))} and ${code(results[1])}` }],
+    ...senders.flatMap((name, i) => [
+      () => ['read_file', { path: /document:\d+/.exec(from('agent-handover', name))?.[0] ?? 'missing' }],
+      () => ['send_message', { to: name, text: `Codes: ${code(from('agent-finding', name))} and ${code(results[1 + 2 * i])}` }],
+    ]),
   ][results.length]?.() ?? null;
 }
 const textOf = (c) => (typeof c === 'string' ? c : (c ?? []).map((p) => p.text ?? '').join('\n'));
