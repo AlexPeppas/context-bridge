@@ -38,7 +38,7 @@ done
 # Everything about a box that the test must leave unchanged.
 state() (
   cd "$tmp/$1/home"
-  for f in .context-bridge/* .claude/settings.json .claude/settings.json.before-context-bridge .codex/config.toml; do [ -f "$f" ] && sha256sum "$f"; done
+  for f in .context-bridge/* .claude/settings.json .claude/settings.json.before-context-bridge .codex/config.toml .copilot/hooks/*; do [ -f "$f" ] && sha256sum "$f"; done
   for f in .claude.json .copilot/mcp-config.json; do
     node -e 'let s = {}; try { s = JSON.parse(fs.readFileSync(process.argv[1])).mcpServers ?? {}; } catch {} console.log(process.argv[1], JSON.stringify(s))' "$f"
   done

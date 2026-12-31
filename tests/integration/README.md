@@ -62,7 +62,7 @@ The agents may use only the bridge's tools. Each makes two short runs per test, 
 
 ## What it changes on each machine
 
-It runs the bridge's own setup script with a token for the test hub. That replaces the bridge's registration in Claude Code, Copilot CLI and Codex, Claude's hooks, and `~\.context-bridge\curl.txt`. At the end it puts everything back, including your normal bridge and its token, so a devbox needs no new invite. Wait for "Finished" on a devbox and "Done" on the main PC before closing the window. If a run was interrupted, the next run puts things back first. `-Keep` skips putting things back.
+It runs the bridge's own setup script with a token for the test hub. That replaces the bridge's registration in Claude Code, Copilot CLI and Codex, the hooks of Claude and Copilot, and `~\.context-bridge\curl.txt`. At the end it puts everything back, including your normal bridge and its token, so a devbox needs no new invite. Wait for "Finished" on a devbox and "Done" on the main PC before closing the window. If a run was interrupted, the next run puts things back first. `-Keep` skips putting things back.
 
 Test branches named `itest/...` stay in the scratch repository.
 

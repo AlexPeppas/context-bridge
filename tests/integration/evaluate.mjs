@@ -152,9 +152,9 @@ export function evaluate({ db, id, machines, boxes, isolated, repo, expected, is
       back ? `item ${back.id}; ${to} opened the original file ${direct} times` : `no message by ${toAgent} to ${from} holds both codes. ${rep(to).errors?.['agent-receive'] ?? ''}`);
   }
   for (const { name, harness } of machines) {
-    if (harness !== 'claude' || machines.every((m) => m.name === name || m.harness === 'none')) continue;
+    if (harness === 'none' || machines.every((m) => m.name === name || m.harness === 'none')) continue;
     const told = all('SELECT * FROM notices WHERE machine = ?', name).length;
-    add(`claude on ${name}: a session was told about a new item without asking`, told > 0, `${told} sessions received a notice through the Claude Code hook`);
+    add(`${harness} on ${name}: a session was told about a new item without asking`, told > 0, `${told} sessions received a notice through the agent's hook`);
   }
   if (new Set(machines.map((b) => b.harness).filter((h) => h !== 'none')).size > 1) {
     add('Different agents took part, by the client name each call carried', new Set(Object.values(clients).filter(Boolean).map((c) => c.split('/')[0])).size > 1, Object.entries(clients).map(([n, c]) => `${n}: ${c ?? 'none'}`).join('; ') || 'none recorded');
