@@ -109,7 +109,7 @@ For scripted tests: set `CONTEXT_BRIDGE_HOME` to an empty folder and use `init -
 - The hub holds every `answer_private` until you type `approve <question>` in the hub window. That covers answers sent the proper way: an agent on the main PC that ignores its instructions could still put private details in an ordinary message, or change the bridge's own files.
 - Tokens are stored in plain text in each machine's harness config. `remove-machine` revokes one immediately.
 - If the main PC sleeps or the hub stops, nothing is queued on the devboxes.
-- Only Claude Code sessions get new-item notices. Other harnesses see new items when they call `check_inbox`.
+- Claude Code and Copilot CLI sessions are told about new items at session start, on each prompt and after tool calls. An idle session is told at your next prompt. Codex sees new items when it calls `check_inbox`.
 - Files on a devbox cannot be read from elsewhere. The agent there has to hand them over.
 - A handed-over document is a copy, up to 100 MB. Later edits need a new handover. Copies stay in `~\.context-bridge\documents` on the main PC until you delete them.
 - The hub does not check that a branch in a handover was really pushed.

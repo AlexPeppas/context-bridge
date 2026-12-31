@@ -149,6 +149,11 @@ test('the hook announces a new item once per session, then stays quiet', async (
   assert.match(first.hookSpecificOutput.additionalContext, /hook me/);
   assert.deepEqual(await hook('box2', 's1'), {});
   assert.doesNotMatch(JSON.stringify(await hook('box1', 's1')), /hook me/);
+  const copilot = async () => (await fetch(`${base}/hook`, {
+    method: 'POST', headers: { Authorization: `Bearer ${tokens.box2}` }, body: JSON.stringify({ sessionId: 's2', prompt: 'x' }),
+  })).json();
+  assert.match((await copilot()).additionalContext, /hook me/);
+  assert.deepEqual(await copilot(), {});
 });
 
 test('bad tokens, browsers and foreign hosts are refused; revoking works without a restart', async () => {

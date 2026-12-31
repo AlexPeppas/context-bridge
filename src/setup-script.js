@@ -15,6 +15,13 @@ function Add-Server([string]$program, [string[]]$arguments) {
   if ($LASTEXITCODE) { throw "$program mcp add failed: $($text.Replace($token, '<token>'))" }
 }
 
+# Hooks run this to tell a running session when something new arrives.
+$onWindows = $env:OS -eq 'Windows_NT'
+$hook = '-f -m 3 -K "' + $curlFile.Replace('\\', '/') + '" --data-binary "@-" ' + $url + '/hook'
+$hook = if ($onWindows) { "curl.exe $hook; exit 0" } else { "curl $hook || exit 0" }
+# Windows PowerShell 5.1 otherwise writes some arrays as {"value": [...], "Count": n}.
+Remove-TypeData System.Array -ErrorAction SilentlyContinue
+
 $found = $false
 if (Get-Command claude -ErrorAction SilentlyContinue) {
   $found = $true
@@ -23,24 +30,18 @@ if (Get-Command claude -ErrorAction SilentlyContinue) {
   $ErrorActionPreference = 'Stop'
   Add-Server 'claude' @('mcp', 'add', '--transport', 'http', '--scope', 'user', 'context-bridge', "$url/mcp", '--header', "Authorization: Bearer $token")
 
-  # Hooks tell a running Claude session when something new arrives.
   $claudeDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
   New-Item -ItemType Directory -Force $claudeDir | Out-Null
   $file = Join-Path $claudeDir 'settings.json'
-  # Windows PowerShell 5.1 otherwise writes some arrays as {"value": [...], "Count": n}.
-  Remove-TypeData System.Array -ErrorAction SilentlyContinue
   $settings = [pscustomobject]@{}
   if (Test-Path $file) {
     Copy-Item $file "$file.before-context-bridge" -Force
     $settings = [IO.File]::ReadAllText($file) | ConvertFrom-Json
   }
   if (-not $settings.hooks) { $settings | Add-Member hooks ([pscustomobject]@{}) -Force }
-  $exe = if ($env:OS -eq 'Windows_NT') { 'curl.exe' } else { 'curl' }
-  $command = $exe + ' -m 3 -K "' + $curlFile.Replace('\\', '/') + '" --data-binary "@-" ' + $url + '/hook || exit 0'
-  if ($env:OS -eq 'Windows_NT') { $command = $command.Replace(' || exit 0', '; exit 0') }
   foreach ($event in 'SessionStart', 'UserPromptSubmit', 'PostToolUse') {
     $keep = @($settings.hooks.$event | Where-Object { $_ -and -not (($_ | ConvertTo-Json -Depth 20) -like '*.context-bridge/curl.txt*') })
-    $entry = [pscustomobject]@{ hooks = @([pscustomobject]@{ type = 'command'; command = $command; timeout = 5 }) }
+    $entry = [pscustomobject]@{ hooks = @([pscustomobject]@{ type = 'command'; command = $hook; timeout = 5 }) }
     $settings.hooks | Add-Member $event @($keep + $entry) -Force
   }
   [IO.File]::WriteAllText($file, ($settings | ConvertTo-Json -Depth 50))
@@ -52,7 +53,14 @@ if (Get-Command copilot -ErrorAction SilentlyContinue) {
   copilot mcp remove context-bridge 2>&1 | Out-Null
   $ErrorActionPreference = 'Stop'
   Add-Server 'copilot' @('mcp', 'add', '--transport', 'http', 'context-bridge', "$url/mcp", '--header', "Authorization: Bearer $token")
-  Write-Host 'Copilot CLI: connected.'
+
+  $copilotDir = if ($env:COPILOT_HOME) { $env:COPILOT_HOME } else { Join-Path $HOME '.copilot' }
+  $hooksDir = Join-Path $copilotDir 'hooks'
+  New-Item -ItemType Directory -Force $hooksDir | Out-Null
+  $entry = @{ type = 'command'; $(if ($onWindows) { 'powershell' } else { 'bash' }) = $hook; timeoutSec = 5 }
+  $hooks = @{ version = 1; hooks = @{ sessionStart = @($entry); userPromptSubmitted = @($entry); postToolUse = @($entry) } }
+  [IO.File]::WriteAllText((Join-Path $hooksDir 'context-bridge.json'), ($hooks | ConvertTo-Json -Depth 5))
+  Write-Host 'Copilot CLI: connected, with new-item notices.'
 }
 if (Get-Command codex -ErrorAction SilentlyContinue) {
   $found = $true
