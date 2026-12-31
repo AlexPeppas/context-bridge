@@ -49,7 +49,7 @@ pub struct Invite {
     pub expires: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Joined {
     pub machine: String,
     pub token: String,
@@ -74,7 +74,7 @@ pub fn random_bytes<const N: usize>() -> [u8; N] {
     bytes
 }
 
-fn hash(text: &str) -> String {
+pub fn hash(text: &str) -> String {
     Sha256::digest(text).iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -107,7 +107,7 @@ pub fn private_file(path: &Path) -> std::io::Result<fs::File> {
     options.open(path)
 }
 
-fn check_name(what: &str, name: &str) -> Result<()> {
+pub fn check_name(what: &str, name: &str) -> Result<()> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9-]{0,39}$").unwrap());
     ensure!(NAME.is_match(name) && name != "all", "{what} names use a-z, 0-9 and \"-\", and cannot be \"all\".");
     Ok(())

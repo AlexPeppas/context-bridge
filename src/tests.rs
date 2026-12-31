@@ -457,3 +457,51 @@ fn the_setup_script_carries_the_token_where_the_integration_kit_looks() {
     has(&script, "Add-Server 'claude'");
     lacks(&script, "param(");
 }
+
+#[tokio::test]
+async fn a_devbox_joins_with_a_code_typed_in_the_hub_window() {
+    let b = bridge().await;
+    let post = |path: &str, body: String| b.http.post(format!("{}{path}", b.base)).header(header::CONTENT_TYPE, "application/json").body(body).send();
+    let ask = async |computer: &str, secret: &str| post("/pair", json!({"secret": secret, "computer": computer}).to_string()).await.unwrap();
+    let (mine, other) = ("m".repeat(43), "o".repeat(43));
+
+    let code = ask("CPC-Alex_1\u{1b}[2J", &mine).await.text().await.unwrap();
+    let other_code = ask("other", &other).await.text().await.unwrap();
+    assert!(code.len() == 4 && code.bytes().all(|c| c.is_ascii_uppercase()));
+    assert_eq!(post("/pair/status", mine.clone()).await.unwrap().status(), 202);
+
+    // Unknown codes, the main PC's name and names in use are refused, and nothing is given out.
+    assert!(b.hub.admit("7", &[], true).is_err());
+    assert!(b.hub.admit(&code, &["main-pc", "replace"], true).is_err());
+    assert!(b.hub.admit(&code, &["devbox-1"], true).unwrap_err().to_string().contains("already"));
+    assert_eq!(post("/pair/status", mine.clone()).await.unwrap().status(), 202);
+
+    assert_eq!(b.hub.admit(&code.to_lowercase(), &["devbox-9", "isolated"], true).unwrap(), "devbox-9");
+    assert_eq!(post("/pair/status", other.clone()).await.unwrap().status(), 202, "one approval let two in");
+    // The code alone does not give the token.
+    assert_eq!(post("/pair/status", code.clone()).await.unwrap().status(), 403);
+    let joined: Value = post("/pair/status", mine.clone()).await.unwrap().json().await.unwrap();
+    assert_eq!(joined["machine"], "devbox-9");
+    assert!(Config::load(&b.home).unwrap().is_isolated("devbox-9"));
+    assert_eq!(post("/pair/status", mine).await.unwrap().status(), 403, "the token was given out twice");
+
+    b.hub.admit(&other_code, &[], false).unwrap();
+    assert_eq!(post("/pair/status", other).await.unwrap().status(), 403);
+
+    let ping = async |token: &str| b.request(Method::POST, "/ping", token).body("CPC-1").send().await.unwrap().status();
+    assert_eq!(ping(joined["token"].as_str().unwrap()).await, 200);
+    assert_eq!(ping("wrong").await, 401);
+    assert_eq!(b.hub.seen.lock().unwrap()["devbox-9"].1, "CPC-1");
+
+    // Taking over a name has to be said, and cuts off the machine that had it.
+    let code = ask("again", &"r".repeat(43)).await.text().await.unwrap();
+    b.hub.admit(&code, &["devbox-1", "replace"], true).unwrap();
+    assert_eq!(ping(b.token("box1")).await, 200, "cut off before the new one joined");
+    assert_eq!(post("/pair/status", "r".repeat(43)).await.unwrap().status(), 200);
+    assert_eq!(ping(b.token("box1")).await, 401);
+
+    for i in 0..5 {
+        assert_eq!(ask(&format!("c{i}"), &format!("{i}").repeat(43)).await.status(), 200);
+    }
+    assert_eq!(ask("one too many", &"x".repeat(43)).await.status(), 429);
+}
