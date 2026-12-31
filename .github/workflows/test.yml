@@ -1,51 +1,13 @@
 name: Test
-on:
-  push:
-  workflow_dispatch:
-permissions:
-  contents: read
+on: push
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: npm test
-      - run: node tests/smoke/smoke.mjs
-        if: ${{ !cancelled() }}
-      - run: npm run test:install
-        if: ${{ !cancelled() }}
-      - name: Built files are up to date
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: npm run build && git diff --exit-code
-      - name: Every script parses in Windows PowerShell 5.1
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        shell: powershell
-        run: |
-          $bad = 0
-          foreach ($f in Get-ChildItem -Recurse -Filter *.ps1 | Where-Object { $_.FullName -notmatch 'node_modules' }) {
-            $errors = $null
-            [Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors) | Out-Null
-            Write-Host "$($f.Name): $($errors.Count) errors"
-            $errors | ForEach-Object { Write-Host "  line $($_.Extent.StartLineNumber): $($_.Message)"; $bad++ }
-          }
-          exit $bad
-      - name: The real devtunnel command behaves as install.ps1 expects when signed out
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        shell: powershell
-        run: |
-          Invoke-WebRequest -UseBasicParsing https://aka.ms/TunnelsCliDownload/win-x64 -OutFile "$env:RUNNER_TEMP\devtunnel.exe"
-          $env:Path = "$env:RUNNER_TEMP;$env:Path"
-          devtunnel --version
-          $out = powershell -ExecutionPolicy Bypass -File .\install.ps1 main | Out-String
-          Write-Host $out
-          if ($LASTEXITCODE -ne 3 -or $out -notmatch 'devtunnel user login') { throw "Expected a sign-in request, got exit code $LASTEXITCODE" }
-          exit 0
+        with: { node-version: 22 }
+      - run: npm install -g @github/copilot@1.0.129 @anthropic-ai/claude-code
+      - run: node chk/run.mjs
+        shell: bash

@@ -1,0 +1,12 @@
+import fs from 'node:fs';import http from 'node:http';
+http.createServer(async(q,s)=>{let raw='';for await(const c of q)raw+=c;const b=raw?JSON.parse(raw):{};
+ if(!q.url.startsWith('/v1/messages')||q.url.includes('count_tokens'))return s.writeHead(200,{'Content-Type':'application/json'}).end('{"input_tokens":1}');
+ fs.appendFileSync(process.env.REQ,JSON.stringify(b.messages)+'\n');
+ const did=JSON.stringify(b.messages).includes('"tool_result"'),use=!did&&b.tools?.some(t=>t.name==='Bash');
+ const msg={id:'m',type:'message',role:'assistant',model:b.model,content:[],stop_reason:null,usage:{input_tokens:1,output_tokens:1}};
+ const block=use?{type:'tool_use',id:'t'+Date.now(),name:'Bash',input:{}}:{type:'text',text:''};
+ const delta=use?{type:'input_json_delta',partial_json:JSON.stringify({command:process.env.CMD,description:'x'})}:{type:'text_delta',text:'Finished.'};
+ const stop=use?'tool_use':'end_turn';
+ if(!b.stream)return s.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...msg,content:[{type:'text',text:'ok'}],stop_reason:'end_turn'}));
+ s.writeHead(200,{'Content-Type':'text/event-stream'});
+ for(const e of[{type:'message_start',message:msg},{type:'content_block_start',index:0,content_block:block},{type:'content_block_delta',index:0,delta},{type:'content_block_stop',index:0},{type:'message_delta',delta:{stop_reason:stop},usage:{output_tokens:1}},{type:'message_stop'}])s.write(`event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);s.end()}).listen(18998,'127.0.0.1');

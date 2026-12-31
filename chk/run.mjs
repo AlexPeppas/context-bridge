@@ -1,0 +1,15 @@
+import {spawn,spawnSync} from 'node:child_process';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';
+const t=fs.mkdtempSync(path.join(os.tmpdir(),'chk '));const env={...process.env,CONTEXT_BRIDGE_HOME:path.join(t,'hub'),REQ:path.join(t,'req.jsonl'),NO_PROXY:'127.0.0.1',CMD:'echo error NU1301 from NuGet; exit 3'};
+env.STEPS=JSON.stringify([['powershell',{command:env.CMD,description:'x'}]]);
+const b=(...a)=>{const r=spawnSync(process.execPath,['bridge.mjs',...a],{env,encoding:'utf8'});if(r.status)throw Error(r.stderr);return r.stdout};
+const main=JSON.parse(b('init','--port','8897','--json')),box=JSON.parse(b('add-machine','box','--json'));
+const kids=[['bridge.mjs','hub'],['chk/model.mjs'],['chk/claude-model.mjs']].map(a=>spawn(process.execPath,a,{env}));await new Promise(r=>setTimeout(r,3000));
+const s=spawnSync('powershell',['-ExecutionPolicy','Bypass','-File',box.script],{env,encoding:'utf8'});console.log(s.stdout,s.stderr);
+const call=(tk,name,args)=>fetch('http://127.0.0.1:8897/mcp',{method:'POST',headers:{Authorization:`Bearer ${tk}`,Accept:'application/json, text/event-stream','Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})}).then(r=>r.text());
+for(const title of ['Dev tunnel drops idle connections','NuGet restore fails with NU1301 behind the proxy','Batch size 64 is best'])await call(main.token,'publish_finding',{title,body:'b'});
+await call(box.token,'check_inbox',{});let bad=0;
+const run=(n,cmd,x)=>{fs.rmSync(env.REQ,{force:true});const r=spawnSync('cmd',['/c',cmd],{env:{...env,...x},encoding:'utf8',timeout:120000,input:''});const q=fs.existsSync(env.REQ)?fs.readFileSync(env.REQ,'utf8'):'';
+ const c={start:q.includes('Batch size 64'),prompt:/may already know.{0,120}Dev tunnel/.test(q),failed:/may already know.{0,200}NU1301/.test(q)};console.log(n,r.status,JSON.stringify(c));if(!c.start||!c.prompt||!c.failed){bad++;console.log(r.stdout,r.stderr,q.slice(-3000))}};
+run('copilot','copilot -p "why does the tunnel drop when idle" --allow-all-tools',{COPILOT_PROVIDER_BASE_URL:'http://127.0.0.1:18999/v1',COPILOT_MODEL:'x',COPILOT_AUTO_UPDATE:'false'});
+run('claude','claude -p "why does the tunnel drop when idle" --allowedTools Bash',{ANTHROPIC_BASE_URL:'http://127.0.0.1:18998',ANTHROPIC_API_KEY:'x',CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1'});
+kids.forEach(k=>k.kill());process.exit(bad);
