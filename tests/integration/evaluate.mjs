@@ -105,7 +105,7 @@ export function evaluate({ db, id, machines, boxes, isolated, repo, expected, is
     add(`${n} got the reply to its own question`, !!answer && wasRead(answer, n, SCRIPT) && r.answer === sha(isolatedAnswer), `proves the box was connected. Hash received ${short(r.answer)}, sent ${short(sha(isolatedAnswer))}. ${r.answer ? '' : why(n, 'answer')}`);
     const got = reads.filter((x) => x.machine === n && x.item !== answer?.id).map((x) => x.item);
     const waiting = items.filter((i) => i.from_machine !== n && recipients.some((x) => x.item === i.id && x.machine === 'all')).length;
-    add(`${n} received nothing else`, !!reports[n] && waiting > 0 && !got.length && r.otherItems === 0, `${waiting} broadcasts existed; the hub delivered ${got.length} other items; the box saw ${r.otherItems ?? '?'}, including by search`);
+    add(`${n} received nothing else`, !!reports[n] && waiting > 0 && !got.length && r.otherItems === 0, `${waiting} broadcasts existed; the hub delivered ${got.length} other items; the box saw ${r.otherItems ?? '?'}, including by search and through hooks`);
     add(`Unasked messages and handovers to ${n} were refused`, logged(MAIN, 'send_message', `-> ${n}`, false).length > 0 && machines.every((b) => logged(b.name, 'hand_over', `-> ${n}`, false).length > 0 && !logged(b.name, 'hand_over', `-> ${n}`, true).length),
       `message refused to ${MAIN}; handovers refused to ${machines.filter((b) => logged(b.name, 'hand_over', `-> ${n}`, false).length).map((b) => b.name).join(', ') || 'no box'}`);
     add(`${n} could still publish`, !!item('finding', n), item('finding', n) ? `item ${item('finding', n).id}` : why(n, 'publish'));
@@ -153,7 +153,8 @@ export function evaluate({ db, id, machines, boxes, isolated, repo, expected, is
   }
   for (const { name, harness } of machines) {
     if (harness === 'none' || machines.every((m) => m.name === name || m.harness === 'none')) continue;
-    const told = all('SELECT * FROM notices WHERE machine = ?', name).length;
+    // Setup scripts also call the hook address, to see if the hub answers, but without a session.
+    const told = all("SELECT * FROM notices WHERE machine = ? AND session <> ''", name).length;
     add(`${harness} on ${name}: a session was told about a new item without asking`, told > 0, `${told} sessions received a notice through the agent's hook`);
   }
   if (new Set(machines.map((b) => b.harness).filter((h) => h !== 'none')).size > 1) {

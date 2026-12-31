@@ -344,6 +344,16 @@ function Test-Isolated([string]$token) {
     $other = @($Inbox[$token] | Where-Object { $_ -notmatch "^\[\d+\] message: itest $id answer " })
     $found = Send-Tool 'search_findings' @{ query = $id; limit = 50 } $token
     $other += @($found -split "\n\n---\n\n" | Where-Object { $_ -match '^\[\d+\] ' -and $_ -notmatch "(?m)^\S+ from $([regex]::Escape($name))/" })
+    # What an agent's hooks would be told, when a session starts and when the person asks about the others' work.
+    foreach ($hook in @{ hook_event_name = 'SessionStart'; source = 'startup' }, @{ hook_event_name = 'UserPromptSubmit'; prompt = "What is in itest $id broadcast from main-pc?" }) {
+      $hook.session_id = 'itest-isolated'
+      $body = Join-Path $Work 'hook.json'
+      $out = Join-Path $Work 'hook-answer.json'
+      [IO.File]::WriteAllText($body, ($hook | ConvertTo-Json -Compress), $Utf8)
+      $code = Invoke-Hub $token $out @('--data-binary', "@$body", "$Base/hook")
+      if ($code -ne '200') { throw "The hook address answered $code" }
+      $other += @([regex]::Matches([IO.File]::ReadAllText($out), "itest $id "))
+    }
     $Report.otherItems = $other.Count
     if ($other.Count) { throw "It also received $($other.Count) other items." }
   }

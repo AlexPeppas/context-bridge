@@ -55,7 +55,7 @@ Every run puts fresh random values in files on the main PC. A machine can only k
 | Main PC to devbox, devbox to main PC, devbox to devbox | Finding, message, broadcast and a 300 KB document |
 | Git | One machine pushes a branch and points to it; the others fetch that commit and read the same content |
 | Private question | The answer is held until approved, and cannot be sent around the approval. The test types the approval itself |
-| Isolated box | Gets the reply to its own message and nothing else, but can still publish |
+| Isolated box | Gets the reply to its own message and nothing else, also not by search or through hooks, but can still publish |
 | Agents | Each agent reads a code from the main PC and publishes it, and hands over a second code that exists only on its own machine. The agent at the other end collects both and sends them back. The scripts never use the agents' names, so these calls can only be the agents' own |
 
 The agents may use only the bridge's tools. Each makes two short runs per test, which count against your Claude or Copilot usage.
