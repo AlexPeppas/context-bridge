@@ -21,7 +21,10 @@ const [bin, calls, signedIn] = [at('bin'), at('calls.txt'), at('signed-in')];
 for (const d of [bin, at('home'), at('Downloads')]) fs.mkdirSync(d);
 const TUNNEL = 'context-bridge-0a1b2c3d.usw2';
 const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
-const [hubPort, boxPort] = [await freePort(), await freePort()];
+const hubPort = await freePort();
+let boxPort;
+// Windows hands out ports in order, and the hub's status page takes the one after the hub's.
+do boxPort = await freePort(); while (boxPort === hubPort + 1);
 
 fs.writeFileSync(at('fake.cjs'), `
 const fs = require('fs'); const [name, ...args] = process.argv.slice(2); const line = args.join(' ');
