@@ -127,7 +127,7 @@ Needs [Rust](https://rustup.rs). The three test kits are separate scripts that a
 | `node tests/setup/setup.mjs` | The program on a new devbox, with stand-ins for the tunnel and the agents |
 | `node tests/install/install.mjs` | Both installers, with stand-ins for GitHub, the tunnel and the agents |
 
-After every push to `main` that passes the tests, GitHub Actions puts the programs for Windows (x64), Linux (x64) and macOS (Apple silicon) on the `bin` branch, where `install.ps1` fetches them. It compares version numbers, so raise `version` in `Cargo.toml` with every change to the program.
+After every push to `main` that passes the tests, GitHub Actions puts the programs for Windows and Linux (x64) on the `bin` branch, where `install.ps1` fetches them. It compares version numbers, so raise `version` in `Cargo.toml` with every change to the program.
 
 On Linux and macOS the program works, but the installer is only tested for Windows main PCs. There, build it, then use `bridge init`, `bridge hub`, `bridge set-tunnel` and `devtunnel host` by hand.
 
