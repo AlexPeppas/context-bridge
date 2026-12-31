@@ -500,6 +500,11 @@ async fn a_devbox_joins_with_a_code_typed_in_the_hub_window() {
     assert_eq!(post("/pair/status", "r".repeat(43)).await.unwrap().status(), 200);
     assert_eq!(ping(b.token("box1")).await, 401);
 
+    let code = ask("reinstalled", &"i".repeat(43)).await.text().await.unwrap();
+    b.hub.admit(&code, &["devbox-3", "replace"], true).unwrap();
+    assert_eq!(post("/pair/status", "i".repeat(43)).await.unwrap().status(), 200);
+    assert!(Config::load(&b.home).unwrap().is_isolated("devbox-3"), "replacing it ended the isolation");
+
     for i in 0..5 {
         assert_eq!(ask(&format!("c{i}"), &format!("{i}").repeat(43)).await.status(), 200);
     }

@@ -85,7 +85,8 @@ impl Pairing {
             "There already is a machine named {name}. For a new machine, choose another name: approve {code} <name>\n\
              To give this devbox that name, its shares and its messages, and cut off the machine that has it now: approve {code} {name} replace"
         );
-        request.approved = Some((name.clone(), isolated));
+        // An isolated machine stays isolated when it is replaced, even if the person does not think of saying so.
+        request.approved = Some((name.clone(), isolated || config.is_isolated(&name)));
         Ok(name)
     }
 
