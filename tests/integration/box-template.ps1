@@ -143,7 +143,9 @@ function Get-PortOwner {
 function Get-TouchedFiles {
   $claude = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $HOME '.claude' }
   $codex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-  return @((Join-Path $claude 'settings.json'), (Join-Path $claude 'settings.json.before-context-bridge'), (Join-Path $codex 'config.toml'))
+  $copilot = if ($env:COPILOT_HOME) { $env:COPILOT_HOME } else { Join-Path $HOME '.copilot' }
+  return @((Join-Path $claude 'settings.json'), (Join-Path $claude 'settings.json.before-context-bridge'), (Join-Path $codex 'config.toml'),
+    (Join-Path (Join-Path $copilot 'hooks') 'context-bridge.json'))
 }
 function Get-ShaOrNone([string]$file) { if (Test-Path -LiteralPath $file) { return Get-Sha $file } else { return '' } }
 
