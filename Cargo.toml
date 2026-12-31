@@ -1,6 +1,6 @@
 [package]
 name = "context-bridge"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2024"
 description = "Shares files, handovers and findings between agents on a main PC and its devboxes, over MCP and Dev Tunnels"
 repository = "https://github.com/AlexPeppas/context-bridge"
@@ -25,6 +25,7 @@ futures-util = "0.3.34"
 getrandom = "0.4.4"
 jsonschema = { version = "0.68.0", default-features = false }
 regex = "1.13.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json"] }
 rmcp = { version = "3.17.0", features = ["server", "transport-streamable-http-server"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 schemars = "1.2.3"

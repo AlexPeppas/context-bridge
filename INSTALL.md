@@ -27,18 +27,29 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 main
 
 It creates the bridge in `~\.context-bridge`, makes a private dev tunnel, opens the hub and tunnel in their own windows, and connects the agents on this PC. Keep both windows open.
 
-Then, for each devbox:
+Then connect each devbox as described below, and share a folder with it. Start with a test folder:
 
 ```powershell
-.\bridge invite devbox-1
 .\bridge share notes "$HOME\bridge-test" --machines devbox-1
 ```
 
-`invite` prints text to paste to an agent on that devbox. Start by sharing a test folder. Add `--isolated` to `invite` for an experiment that must not receive findings from other machines.
-
 ## Devbox
 
-Needs Claude Code, Copilot CLI or Codex already installed. The bridge program is not needed here.
+Needs Claude Code, Copilot CLI or Codex already installed. It needs no clone, no GitHub access and no invite.
+
+1. Copy `~\.context-bridge\bin\bridge.exe` from the main PC to the devbox, for example with copy and paste through the Windows App. The same file works for every devbox.
+2. Open it on the devbox, and sign in to Dev Tunnels in the browser with the same account as on the main PC.
+3. It shows a four-letter code. In the hub window on the main PC, type `approve <code> devbox-1`. Without a name, the devbox gets its computer's name. Add `isolated` for an experiment that must not receive findings from other machines.
+
+The program downloads Microsoft's `devtunnel` command if it is missing and checks its signature, finds the main PC through your account, connects the agents it finds, and keeps the connection open in a small window, also after a reboot. `machines` in the hub window shows which devboxes are connected.
+
+Open the program again after installing another agent, or to update it with a newer copy from the main PC. It keeps its access.
+
+If an agent runs it, start it without waiting for it to end: show the person the sign-in and the code. It waits 10 minutes for the approval.
+
+### Devbox without the program
+
+If the devbox does not let the unsigned program run, the scripts do the same with an invite. They need a clone of this repository. Make the invite on the main PC with `.\bridge invite devbox-1`, which prints text to paste to an agent on the devbox. Add `--isolated` for an experiment.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1 devbox -Invite <invite>
@@ -55,6 +66,8 @@ It connects to the main PC through the tunnel, trades the invite for this devbox
 
 The token is stored in plain text in each of those places. `.\bridge remove-machine <name>` on the main PC revokes it at once.
 
+- **A devbox that ran the program** also has a shortcut named `Context bridge` in its Startup folder. Delete it to stop the automatic connection.
+
 ## Check it
 
 On the main PC, `.\bridge status` lists the machines and `.\bridge log` shows their calls. Ask the devbox's agent: "Use the context bridge to list the files my main PC shares with you."
@@ -70,7 +83,7 @@ The old token stops working at once. Restart the agent sessions that were open o
 
 ## After a reboot
 
-Run `powershell -ExecutionPolicy Bypass -File .\start.ps1` on that machine. Dev tunnels expire after at most 30 days without use; `install.ps1 main` makes the tunnel again under the same name.
+A devbox that ran the program connects by itself. On the main PC, and on a devbox set up with the scripts, run `powershell -ExecutionPolicy Bypass -File .\start.ps1` there. Dev tunnels expire after at most 30 days without use; `install.ps1 main` makes the tunnel again under the same name.
 
 ## If something goes wrong
 

@@ -35,6 +35,23 @@ jobs:
         if: ${{ !cancelled() }}
       - run: node tests/install/install.mjs
         if: ${{ !cancelled() }}
+      - run: node tests/setup/setup.mjs
+        if: ${{ !cancelled() }}
+      # Up to the sign-in, which needs a person: the real download, its signature check and the real "user show".
+      - name: A devbox without devtunnel gets it from Microsoft
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: powershell
+        run: |
+          $env:CONTEXT_BRIDGE_HOME = "$env:RUNNER_TEMP\fresh"
+          $log = "$env:RUNNER_TEMP\setup.log"
+          $p = Start-Process target\release\bridge.exe -PassThru -NoNewWindow -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+          foreach ($i in 1..60) { Start-Sleep 1; if ((Get-Content $log -Raw) -match 'A browser opens now') { break } }
+          taskkill /pid $p.Id /t /f
+          Get-Content $log, "$log.err"
+          if ((Get-Content $log -Raw) -notmatch 'A browser opens now') { throw 'Setup did not get to the sign-in' }
+          & "$env:CONTEXT_BRIDGE_HOME\bin\devtunnel.exe" --version
+          & "$env:CONTEXT_BRIDGE_HOME\bin\devtunnel.exe" port list --help
+          exit 0
       - name: Every script parses in Windows PowerShell 5.1
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         shell: powershell

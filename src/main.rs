@@ -2,6 +2,8 @@
 mod config;
 mod files;
 mod hub;
+mod pairing;
+mod setup;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -19,11 +21,11 @@ use hub::Hub;
 use store::Store;
 
 #[derive(Parser)]
-#[command(name = "bridge", version, about = "Context bridge. Run these on the main PC.",
-    after_help = "In the hub window: pending, approve <question>, deny <question>")]
+#[command(name = "bridge", version, about = "Context bridge. On a devbox, open it without a command. The other commands are for the main PC.",
+    after_help = "In the hub window: machines, pending, approve <question or code>, deny <question or code>")]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Args)]
@@ -39,6 +41,10 @@ struct NewMachine {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Connect this devbox to the main PC (the same as no command)
+    Setup,
+    /// Keep this devbox connected (setup starts this by itself)
+    Connect,
     /// Create the bridge
     Init {
         #[arg(long, default_value = "main-pc")]
@@ -86,8 +92,16 @@ enum Command {
 }
 
 fn main() {
-    if let Err(e) = run(Cli::parse().command) {
+    let command = Cli::parse().command;
+    let opened = command.is_none();
+    let result = run(command.unwrap_or(Command::Setup));
+    if let Err(e) = &result {
         eprintln!("{e:#}");
+    }
+    if opened {
+        setup::pause();
+    }
+    if result.is_err() {
         std::process::exit(1);
     }
 }
@@ -95,6 +109,8 @@ fn main() {
 fn run(command: Command) -> Result<()> {
     let home = config::default_home()?;
     match command {
+        Command::Setup => setup::setup(&home),
+        Command::Connect => setup::connect(&home),
         Command::Init { name, port, json } => {
             let token = config::init(&home, &name, port)?;
             write_setup(&home, &name, &token, json)
@@ -232,6 +248,19 @@ fn show_pending(store: &Store) {
     }
 }
 
+fn show_machines(hub: &Hub) {
+    let seen = hub.seen.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.is_empty() {
+        println!("No devbox program has reported since the hub started.");
+    }
+    for (name, (at, computer)) in seen.iter() {
+        let seconds = at.elapsed().as_secs();
+        // Devboxes report each minute, so two missed reports mean the connection is gone.
+        let state = if seconds < 150 { "connected".into() } else { format!("last seen {} minutes ago", seconds / 60) };
+        println!("  {name} ({computer}): {state}");
+    }
+}
+
 fn run_hub(home: PathBuf) -> Result<()> {
     let port = Config::load(&home)?.port;
     let hub = Hub::open(home, show_pending)?;
@@ -251,19 +280,27 @@ fn run_hub(home: PathBuf) -> Result<()> {
 fn read_window(hub: &Hub) {
     for line in std::io::stdin().lines().map_while(Result::ok) {
         let words: Vec<_> = line.split_whitespace().collect();
-        let decision = |id: &str, approve: bool| match id.parse() {
+        // Question numbers have only digits, and pairing codes only letters.
+        let decision = |id: &str, options: &[&str], approve: bool| match id.parse() {
             Ok(id) => match hub.decide(id, approve) {
                 Ok(()) => println!("Question {id}: {}.", if approve { "answer sent" } else { "declined" }),
                 Err(e) => println!("{e:#}"),
             },
-            Err(_) => println!("\"{}\" is not a question number.", plain(id)),
+            Err(_) => match hub.admit(id, options, approve) {
+                Ok(name) => println!("{name}: {}.", if approve { "approved, joining now" } else { "declined" }),
+                Err(e) => println!("{e:#}"),
+            },
         };
         match words[..] {
             [] => {}
-            ["pending", ..] => show_pending(&hub.store),
-            ["approve", id, ..] => decision(id, true),
-            ["deny", id, ..] => decision(id, false),
-            _ => println!("Commands: pending, approve <question>, deny <question>"),
+            ["pending", ..] => {
+                show_pending(&hub.store);
+                hub.pairing.waiting().iter().for_each(|c| println!("\"{c}\" wants to join: approve <the code shown on that devbox>"));
+            }
+            ["machines", ..] => show_machines(hub),
+            ["approve", id, ref options @ ..] => decision(id, options, true),
+            ["deny", id, ..] => decision(id, &[], false),
+            _ => println!("Commands: machines, pending, approve <question or code>, deny <question or code>"),
         }
     }
 }

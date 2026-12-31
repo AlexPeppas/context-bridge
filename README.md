@@ -13,18 +13,16 @@ The tunnel stays private to your account, and each machine also has its own toke
 
 ## Install
 
-Clone this repository on the main PC and on each devbox, then run one command on each. The main PC gets a single program, built from this source by GitHub; devboxes need no program at all. [INSTALL.md](INSTALL.md) has the details, and is written so that an agent can follow it.
+Clone this repository on the main PC and run one command. It gets a single program, built from this source by GitHub. Copy that program to each devbox and open it there. [INSTALL.md](INSTALL.md) has the details, and is written so that an agent can follow it.
 
 ```powershell
 # Main PC
 powershell -ExecutionPolicy Bypass -File .\install.ps1 main
-.\bridge invite devbox-1
-
-# Devbox, using the invite printed above
-powershell -ExecutionPolicy Bypass -File .\install.ps1 devbox -Invite <invite>
 ```
 
-This connects Claude Code, Copilot CLI and Codex, whichever are on that machine. The repository holds no tokens: each invite works once, for 24 hours, and the devbox trades it for its own token through the private tunnel.
+On the devbox, open `bridge.exe` (copied from `~\.context-bridge\bin` on the main PC) and sign in to Dev Tunnels. It finds the main PC and shows a code. Type `approve <code> devbox-1` in the hub window on the main PC, and the devbox is ready.
+
+This connects Claude Code, Copilot CLI and Codex, whichever are on that machine. The repository and the program hold no tokens: a devbox gets its own token through the private tunnel, once you approve it. If a devbox blocks the program, [scripts with an invite](INSTALL.md#devbox-without-the-program) do the same.
 
 ## Try it
 
@@ -37,7 +35,7 @@ To hand something over, on devbox-1: "Push this branch, then hand over plan.docx
 
 ## Update
 
-On the main PC, run `git pull` and `install.ps1 main`. It replaces the program and restarts the hub. Machines, shares and findings are kept, also when coming from the JavaScript version (0.4.4 or earlier). On a devbox, run `git pull` and `install.ps1 devbox` (no invite needed), then restart open agent sessions.
+On the main PC, run `git pull` and `install.ps1 main`. It replaces the program and restarts the hub. Machines, shares and findings are kept, also when coming from the JavaScript version (0.4.4 or earlier). On a devbox, open the new `bridge.exe` (or run `git pull` and `install.ps1 devbox` if it was set up with the scripts), then restart open agent sessions.
 
 ## Approve private answers
 
@@ -96,7 +94,7 @@ This prints one JSON object per line, oldest first. It works while the hub is ru
 {"id":7,"at":"2026-12-27T17:40:00.000Z","machine":"devbox-1","agent":"claude","action":"hand_over","detail":"Treatment B -> devbox-2","item":12,"allowed":true,"error":null,"client":"..."}
 ```
 
-- `action` is the tool name, or `upload`, `download`, `notice` (a hook told a session about new items), `approve`, `deny`, `join` (a devbox used an invite), or `connect` (an unknown token was refused; `machine` is null).
+- `action` is the tool name, or `upload`, `download`, `notice` (a hook told a session about new items), `approve`, `deny`, `pair` (a devbox asked to join; `machine` is null), `join` (a devbox got its token), or `connect` (an unknown token was refused; `machine` is null).
 - `item` is the id of what the call created or answered. A `check_inbox` entry that returned something has the detail `items 12, 11`, so sending and receiving can be matched by id.
 - `client` is the caller's user agent, as claimed by the caller. `agent` is also self-declared. `machine` is proven by the token.
 - Without `--after` you get the latest entries.
@@ -124,6 +122,7 @@ Needs [Rust](https://rustup.rs). The three test kits are separate scripts that a
 | `cargo build --release` | Builds the program, `target/release/bridge` |
 | `cargo test` | Unit tests |
 | `node tests/smoke/smoke.mjs` | Whole bridge on one machine, as a separate process ([more](tests/smoke/README.md)) |
+| `node tests/setup/setup.mjs` | The program on a new devbox, with stand-ins for the tunnel and the agents |
 | `node tests/install/install.mjs` | Both installers, with stand-ins for GitHub, the tunnel and the agents |
 
 After every push to `main` that passes the tests, GitHub Actions puts the programs for Windows (x64), Linux (x64) and macOS (Apple silicon) on the `bin` branch, where `install.ps1` fetches them. It compares version numbers, so raise `version` in `Cargo.toml` with every change to the program.

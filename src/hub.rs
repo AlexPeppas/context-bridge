@@ -1,5 +1,5 @@
 //! The HTTP side: MCP for agents, plain routes for files, documents, Claude Code hooks and joining.
-use std::{path::PathBuf, sync::{Arc, LazyLock}};
+use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, LazyLock, Mutex}, time::Instant};
 
 use anyhow::{Result, ensure};
 use axum::{
@@ -27,6 +27,7 @@ use tokio_util::io::ReaderStream;
 use crate::{
     config::{Caller, Config, redeem_invite},
     files,
+    pairing::{Outcome, Pairing},
     store::{Kind, LogEntry, NewItem, Recipient, Store, document_name},
     tools,
 };
@@ -37,13 +38,38 @@ const MAX_DOCUMENT: usize = 100_000_000;
 pub struct Hub {
     home: PathBuf,
     pub store: Store,
+    pub pairing: Pairing,
+    /// When each devbox program last reported, and its computer name.
+    pub seen: Mutex<BTreeMap<String, (Instant, String)>>,
     /// Told when an answer starts waiting for the person.
     on_pending: Box<dyn Fn(&Store) + Send + Sync>,
 }
 
 impl Hub {
     pub fn open(home: PathBuf, on_pending: impl Fn(&Store) + Send + Sync + 'static) -> Result<Arc<Self>> {
-        Ok(Arc::new(Hub { store: Store::open(&home)?, home, on_pending: Box::new(on_pending) }))
+        Ok(Arc::new(Hub {
+            store: Store::open(&home)?,
+            pairing: Pairing::default(),
+            seen: Mutex::default(),
+            home,
+            on_pending: Box::new(on_pending),
+        }))
+    }
+
+    /// Lets a waiting devbox in, or refuses it. Only the hub window calls this, like `decide`.
+    pub fn admit(&self, code: &str, options: &[&str], approve: bool) -> Result<String> {
+        let main = Config::load(&self.home)?.main;
+        let result = if approve { self.pairing.approve(&self.home, code, options) } else { self.pairing.deny(code) };
+        if let Ok(name) = &result {
+            self.store.log(LogEntry {
+                machine: Some(&main),
+                agent: Some("person"),
+                action: if approve { "approve" } else { "deny" },
+                detail: &format!("{name} joining"),
+                ..Default::default()
+            })?;
+        }
+        result
     }
 
     /// Sends or drops a held answer. Only the hub window calls this. No tool, HTTP route or command reaches it.
@@ -91,9 +117,12 @@ pub async fn serve(hub: Arc<Hub>, listener: TcpListener) -> Result<()> {
         .route("/files", get(download_file))
         .route("/documents/{document}", put(upload).get(download_document))
         .route("/hook", post(hook))
+        .route("/ping", post(ping))
         .layer(middleware::from_fn_with_state(hub.clone(), authenticate))
-        // The only route without a token: a new devbox trades its one-time invite for one.
+        // The only routes without a token. A new devbox trades a one-time invite for one, or asks and waits for approval.
         .route("/join", post(join))
+        .route("/pair", post(pair))
+        .route("/pair/status", post(pair_status))
         .layer(middleware::from_fn(local_only))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(hub);
@@ -176,6 +205,56 @@ async fn join(State(hub): State<Arc<Hub>>, headers: HeaderMap, code: String) -> 
         Some(joined) => Json(joined).into_response(),
         None => (StatusCode::FORBIDDEN, "This invite is unknown, used or expired. Make a new one on the main PC.").into_response(),
     })
+}
+
+#[derive(Deserialize)]
+struct PairRequest {
+    secret: String,
+    computer: String,
+}
+
+/// A computer name from outside, safe to print and log.
+fn computer_name(text: &str) -> String {
+    let name: String = crate::plain(text).chars().filter(|c| !matches!(c, '\n' | '\t')).take(60).collect();
+    if name.trim().is_empty() { "unnamed".into() } else { name }
+}
+
+async fn pair(State(hub): State<Arc<Hub>>, headers: HeaderMap, Json(request): Json<PairRequest>) -> Reply {
+    let computer = computer_name(&request.computer);
+    let result = hub.pairing.ask(&request.secret, &computer);
+    hub.store.log(LogEntry {
+        action: "pair",
+        detail: &computer,
+        error: result.as_ref().err().map(ToString::to_string).as_deref(),
+        client: client(&headers).as_deref(),
+        ..Default::default()
+    })?;
+    Ok(match result {
+        Ok(code) => {
+            // The code is not shown here: the person must read it on the devbox, so nothing else can slip in.
+            println!("\n=== \"{computer}\" wants to join ===\nType \"approve\" and the code shown on that devbox. Add a name to choose one, and \"isolated\" for an experiment.");
+            code.into_response()
+        }
+        Err(e) => (StatusCode::TOO_MANY_REQUESTS, e.to_string()).into_response(),
+    })
+}
+
+async fn pair_status(State(hub): State<Arc<Hub>>, headers: HeaderMap, secret: String) -> Reply {
+    Ok(match hub.pairing.collect(&hub.home, &secret)? {
+        Outcome::Waiting => StatusCode::ACCEPTED.into_response(),
+        Outcome::Gone => (StatusCode::FORBIDDEN, "The request was declined or expired.").into_response(),
+        Outcome::Joined(joined) => {
+            hub.store.log(LogEntry { machine: Some(&joined.machine), action: "join", client: client(&headers).as_deref(), ..Default::default() })?;
+            println!("{} joined.", joined.machine);
+            Json(joined).into_response()
+        }
+    })
+}
+
+/// The devbox program calls this each minute, with its computer name, for as long as it is connected.
+async fn ping(State(hub): State<Arc<Hub>>, Extension(caller): Extension<Caller>, computer: String) -> StatusCode {
+    hub.seen.lock().unwrap_or_else(|e| e.into_inner()).insert(caller.machine, (Instant::now(), computer_name(&computer)));
+    StatusCode::OK
 }
 
 // ---- MCP ----
