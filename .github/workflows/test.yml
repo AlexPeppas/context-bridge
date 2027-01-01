@@ -21,7 +21,7 @@ jobs:
   # It always holds one commit, so clones stay small.
   publish:
     needs: [windows, linux]
-    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rust') }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
