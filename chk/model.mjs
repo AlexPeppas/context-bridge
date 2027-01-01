@@ -1,0 +1,12 @@
+import fs from 'node:fs'; import http from 'node:http';
+let n=0;
+http.createServer(async (req,res)=>{let raw='';for await(const c of req)raw+=c; const b=raw?JSON.parse(raw):{};
+ if(!b.messages) return res.writeHead(200,{'Content-Type':'application/json'}).end('{"data":[]}');
+ fs.appendFileSync(process.env.REQ,JSON.stringify(b.messages)+'\n');
+ const tools=(b.tools??[]).map(t=>t.function?.name); const did=b.messages.some(m=>m.role==='tool');
+ const sh=tools.find(t=>t==='powershell'||t==='bash');
+ const delta=sh&&!did?{role:'assistant',tool_calls:[{index:0,id:'c'+n++,type:'function',function:{name:sh,arguments:JSON.stringify({command:'echo hi',description:'say hi'})}}]}:{role:'assistant',content:'Finished.'};
+ const base={id:'c1',object:'chat.completion.chunk',created:1,model:b.model}; const finish=sh&&!did?'tool_calls':'stop',usage={prompt_tokens:1,completion_tokens:1,total_tokens:2};
+ if(!b.stream)return res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({...base,object:'chat.completion',choices:[{index:0,message:{content:null,...delta},finish_reason:finish}],usage}));
+ res.writeHead(200,{'Content-Type':'text/event-stream'});for(const e of [{...base,choices:[{index:0,delta,finish_reason:null}]},{...base,choices:[{index:0,delta:{},finish_reason:finish}],usage}])res.write(`data: ${JSON.stringify(e)}\n\n`);res.end('data: [DONE]\n\n');
+}).listen(18999,'127.0.0.1');

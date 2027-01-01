@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "curl -f -m 3 -K \"$HOME/.context-bridge/curl.txt\" --data-binary \"@-\" http://127.0.0.1:8787/hook || exit 0",
+        "powershell": "curl.exe -f -m 3 -K \"$HOME/.context-bridge/curl.txt\" --data-binary \"@-\" http://127.0.0.1:8787/hook; exit 0",
+        "timeoutSec": 5
+      }
+    ],
+    "userPromptSubmitted": [
+      {
+        "type": "command",
+        "bash": "curl -f -m 3 -K \"$HOME/.context-bridge/curl.txt\" --data-binary \"@-\" http://127.0.0.1:8787/hook || exit 0",
+        "powershell": "curl.exe -f -m 3 -K \"$HOME/.context-bridge/curl.txt\" --data-binary \"@-\" http://127.0.0.1:8787/hook; exit 0",
+        "timeoutSec": 5
+      }
+    ],
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "curl -f -m 3 -K \"$HOME/.context-bridge/curl.txt\" --data-binary \"@-\" http://127.0.0.1:8787/hook || exit 0",
+        "powershell": "curl.exe -f -m 3 -K \"$HOME/.context-bridge/curl.txt\" --data-binary \"@-\" http://127.0.0.1:8787/hook; exit 0",
+        "timeoutSec": 5
+      }
+    ]
+  }
+}

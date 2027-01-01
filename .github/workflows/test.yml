@@ -1,60 +1,15 @@
 name: Test
-on:
-  push:
-  workflow_dispatch:
-permissions:
-  contents: read
+on: push
 jobs:
-  windows:
-    uses: ./.github/workflows/build.yml
-    with: { os: windows-latest, program: bridge.exe, asset: bridge-windows-x64.exe }
-  linux:
-    uses: ./.github/workflows/build.yml
-    # The older Ubuntu lets the program run on older Linux systems too.
-    with: { os: ubuntu-22.04, asset: bridge-linux-x64 }
-  # Tested, but not published: GitHub's Mac machines can take hours to become free, and no installer needs this program yet.
-  macos:
-    uses: ./.github/workflows/build.yml
-    with: { os: macos-latest, asset: bridge-macos-arm64 }
-
-  # Installers fetch the programs from this branch, because Git's own sign-in is all it takes in a private repository.
-  # It always holds one commit, so clones stay small.
-  publish:
-    needs: [windows, linux]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
-        with:
-          path: out
-          pattern: bridge-*-x64*
-          merge-multiple: true
-      - run: |
-          cp .gitattributes out/
-          cd out
-          git init --quiet -b bin
-          git add --all
-          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com commit --quiet -m "Programs built from $GITHUB_SHA"
-          git -c http.extraheader="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" bin
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-  # The real thing: a fresh clone, the published program, and the real devtunnel command, signed out.
-  published:
-    needs: publish
+  check:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - shell: powershell
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm install -g @github/copilot
+      - shell: bash
         run: |
-          Invoke-WebRequest -UseBasicParsing https://aka.ms/TunnelsCliDownload/win-x64 -OutFile "$env:RUNNER_TEMP\devtunnel.exe"
-          $env:Path = "$env:RUNNER_TEMP;$env:Path"
-          devtunnel --version
-          $out = powershell -ExecutionPolicy Bypass -File .\install.ps1 main | Out-String
-          Write-Host $out
-          if ($LASTEXITCODE -ne 3 -or $out -notmatch 'devtunnel user login -g') { throw "Expected a sign-in request, got exit code $LASTEXITCODE" }
-          .\bridge --version
-          exit 0
+          git fetch --depth 1 origin bin && git show FETCH_HEAD:bridge-windows-x64.exe > "$RUNNER_TEMP/bridge.exe"
+          node chk/run.mjs "$(pwd -W)" "$RUNNER_TEMP/bridge.exe"
