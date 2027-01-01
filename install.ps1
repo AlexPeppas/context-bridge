@@ -166,7 +166,7 @@ if ($Role -eq 'main') {
   & (Join-Path $PSScriptRoot 'connect.ps1') -Name $status.main -Token $token -Port $Port
 
   if ($NewToken) { Write-Host 'The main PC has a new token, and the old one no longer works. Restart open agent sessions on this PC.' }
-  if ($old -and $tunnel -ne $old) { Write-Host "The tunnel changed from $old to $tunnel. Open bridge.exe again on each devbox, signed in with the same account." }
+  if ($old -and $tunnel -ne $old) { Write-Host "The tunnel changed from $old to $tunnel. On each devbox, signed in with the same account, run install.ps1 devbox with a new invite; it keeps its access." }
   Write-Host "`nREADY: the main PC is set up. Keep the hub and tunnel windows open."
   Write-Host 'Next, make an invite for each devbox:  .\bridge invite devbox-1'
   Write-Host 'Share a folder with it:                .\bridge share notes <folder> --machines devbox-1'

@@ -35,7 +35,19 @@ Then connect each devbox as described below, and share a folder with it. Start w
 
 ## Devbox
 
-Needs Claude Code, Copilot CLI or Codex already installed. It needs no clone, no GitHub access and no invite.
+Needs Claude Code, Copilot CLI or Codex already installed, and a clone of this repository. Nothing here runs or needs the bridge program. Make the invite on the main PC with `.\bridge invite devbox-1`, which prints text to paste to an agent on the devbox. Add `--isolated` for an experiment that must not receive findings from other machines.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 devbox -Invite <invite>
+```
+
+It connects to the main PC through the tunnel, trades the invite for this devbox's own token, and connects the agents it finds here. The main PC must be awake with its two windows open. If you install another agent later, run `install.ps1 devbox` again without an invite.
+
+### Devbox with the program
+
+**Do not use this yet.** Microsoft Defender quarantined `bridge.exe` on a managed devbox (2027-01-01), and that is not resolved. If security software blocks the program, leave it blocked: do not allow it, add an exclusion or try to get around it. The way forward is a review by your security team or Microsoft.
+
+It needs no clone, no GitHub access and no invite.
 
 1. Copy `~\.context-bridge\bin\bridge.exe` from the main PC to the devbox, for example with copy and paste through the Windows App. The same file works for every devbox.
 2. Open it on the devbox, and sign in to Dev Tunnels in the browser with the same GitHub account as on the main PC. If the devbox is signed in already, this step is skipped when that account can see the main PC.
@@ -46,16 +58,6 @@ The program downloads Microsoft's `devtunnel` command if it is missing and check
 Open the program again after installing another agent, or to update it with a newer copy from the main PC. It keeps its access.
 
 If an agent runs it, start it without waiting for it to end: show the person the sign-in and the code. It waits 10 minutes for the approval.
-
-### Devbox without the program
-
-If the devbox does not let the unsigned program run, the scripts do the same with an invite. They need a clone of this repository. Make the invite on the main PC with `.\bridge invite devbox-1`, which prints text to paste to an agent on the devbox. Add `--isolated` for an experiment.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 devbox -Invite <invite>
-```
-
-It connects to the main PC through the tunnel, trades the invite for this devbox's own token, and connects the agents it finds here. The main PC must be awake with its two windows open. If you install another agent later, run `install.ps1 devbox` again without an invite.
 
 ## What gets changed
 
@@ -82,7 +84,7 @@ The old token stops working at once. Restart the agent sessions that were open o
 
 ## Change the Dev Tunnels account
 
-A tunnel belongs to the account that made it. To move from a Microsoft to a GitHub sign-in, start on the main PC: run `devtunnel user login -g`, then `install.ps1 main`, which makes a new tunnel if the account cannot use the old one. Then open `bridge.exe` again on each devbox. Devboxes keep their names, shares and access.
+A tunnel belongs to the account that made it. To move from a Microsoft to a GitHub sign-in, start on the main PC: run `devtunnel user login -g`, then `install.ps1 main`, which makes a new tunnel if the account cannot use the old one. Then sign in to that account on each devbox too, and run `install.ps1 devbox` with a new invite, which carries the new tunnel. Devboxes keep their names, shares and access.
 
 ## After a reboot
 

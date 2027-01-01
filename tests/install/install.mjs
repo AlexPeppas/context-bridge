@@ -240,7 +240,7 @@ try {
   assert.match(moved, /^context-bridge-[0-9a-f]{8}\.usw2$/);
   assert.notEqual(moved, tunnel);
   assert.ok(said().some((c) => c.join(' ') === `devtunnel host ${moved}`), 'the new tunnel was not started');
-  assert.match(r.out, /Open bridge\.exe again/);
+  assert.match(r.out, /with a new invite/);
   assert.equal(fs.readFileSync(main.file('hub.pid'), 'utf8'), oldHub);
   assert.equal(await status(t), 200);
   step('After a change of account, the main PC gets a new tunnel and devboxes keep their access');

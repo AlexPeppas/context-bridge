@@ -13,16 +13,18 @@ The tunnel stays private to your account, and each machine also has its own toke
 
 ## Install
 
-Clone this repository on the main PC and run one command. It gets a single program, built from this source by GitHub. Copy that program to each devbox and open it there. [INSTALL.md](INSTALL.md) has the details, and is written so that an agent can follow it.
+Clone this repository on the main PC and run one command. It gets a single program, built from this source by GitHub. Devboxes need a clone too, but not the program. [INSTALL.md](INSTALL.md) has the details, and is written so that an agent can follow it.
 
 ```powershell
 # Main PC
 powershell -ExecutionPolicy Bypass -File .\install.ps1 main
+.\bridge invite devbox-1
+
+# Devbox, using the invite printed above
+powershell -ExecutionPolicy Bypass -File .\install.ps1 devbox -Invite <invite>
 ```
 
-On the devbox, open `bridge.exe` (copied from `~\.context-bridge\bin` on the main PC) and sign in to Dev Tunnels with GitHub. It finds the main PC and shows a code. Type `approve <code> devbox-1` in the hub window on the main PC, and the devbox is ready.
-
-This connects Claude Code, Copilot CLI and Codex, whichever are on that machine. The repository and the program hold no tokens: a devbox gets its own token through the private tunnel, once you approve it. If a devbox blocks the program, [scripts with an invite](INSTALL.md#devbox-without-the-program) do the same.
+This connects Claude Code, Copilot CLI and Codex, whichever are on that machine. The repository holds no tokens: each invite works once, for 24 hours, and the devbox trades it for its own token through the private tunnel. A devbox could also join by opening one program, but [that is on hold](INSTALL.md#devbox-with-the-program), because Microsoft Defender quarantined it on a managed devbox.
 
 ## Try it
 
@@ -35,7 +37,7 @@ To hand something over, on devbox-1: "Push this branch, then hand over plan.docx
 
 ## Update
 
-On the main PC, run `git pull` and `install.ps1 main`. It replaces the program and restarts the hub. Machines, shares and findings are kept, also when coming from the JavaScript version (0.4.5 or earlier). On a devbox, open the new `bridge.exe` (or run `git pull` and `install.ps1 devbox` if it was set up with the scripts), then restart open agent sessions.
+On the main PC, run `git pull` and `install.ps1 main`. It replaces the program and restarts the hub. Machines, shares and findings are kept, also when coming from the JavaScript version (0.4.5 or earlier). On a devbox, run `git pull` and `install.ps1 devbox` (no invite needed), then restart open agent sessions.
 
 ## See every inbox
 
