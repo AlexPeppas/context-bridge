@@ -194,7 +194,9 @@ try {
   assert.match(r.out, /READY: devbox-1/);
   assert.ok(said().some((c) => c.join(' ') === `devtunnel connect ${tunnel}`));
   const t = token(box);
-  for (const h of ['claude', 'copilot']) assert.ok(said().some((c) => c[0] === h && c.includes('add') && c.includes(`http://127.0.0.1:${port}/mcp`) && c.includes(`Authorization: Bearer ${t}`)), `${h} not connected`);
+  assert.ok(said().some((c) => c[0] === 'claude' && c.includes('add') && c.includes(`http://127.0.0.1:${port}/mcp`) && c.includes(`Authorization: Bearer ${t}`)), 'claude not connected');
+  const copilot = (m) => JSON.parse(fs.readFileSync(path.join(m.home, '.copilot', 'mcp-config.json'), 'utf8')).mcpServers['context-bridge'];
+  assert.deepEqual(copilot(box), { type: 'http', url: `http://127.0.0.1:${port}/mcp`, headers: { Authorization: `Bearer ${t}` }, tools: ['*'] });
   const codex = fs.readFileSync(path.join(box.home, '.codex', 'config.toml'), 'utf8');
   assert.ok(codex.startsWith('model = "x"\n') && codex.includes('[mcp_servers.context-bridge]') && codex.includes(t));
   const res = await fetch(`http://127.0.0.1:${port}/hook`, { method: 'POST', body: '{}', headers: { Authorization: `Bearer ${t}` } });
@@ -214,10 +216,17 @@ try {
 
   fs.writeFileSync(failing, '');
   r = main.install('main');
-  assert.equal(r.code, 1, r.out);
-  assert.match(r.out.replace(/\s/g, ''), /claudemcpaddfailed:[^]*<token>/);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out.replace(/\s/g, ''), /ClaudeCodewasnotconnected:claudemcpaddfailed:[^]*<token>[^]*Copilot:connected[^]*Codex:connected/);
+  const broken = path.join(main.home, '.copilot', 'mcp-config.json');
+  const good = fs.readFileSync(broken, 'utf8');
+  fs.writeFileSync(broken, '{ not json');
+  r = main.install('main');
+  assert.equal(r.code, 0, r.out);
+  assert.equal(fs.readFileSync(broken, 'utf8'), '{ not json', 'a file that cannot be read was overwritten');
+  fs.writeFileSync(broken, good);
   fs.rmSync(failing);
-  step('When an agent command fails, its error is shown without the token');
+  step('An agent that fails is reported without the token, and the others are still connected');
 
   main.bridge('share', 'notes', app, '--machines', 'devbox-1');
   const asked = main.bridge('status', '--json');

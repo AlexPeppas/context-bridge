@@ -101,7 +101,8 @@ try {
   assert.match(r.out, /READY: devbox-7/);
   const token = /Bearer ([^"]+)/.exec(fs.readFileSync(box('curl.txt'), 'utf8'))[1];
   assert.ok(!r.out.includes(token) && !hub.out.includes(token), 'a token was printed');
-  for (const agent of ['claude', 'copilot']) assert.ok(said().some((c) => c[0] === agent && c.includes('add') && c.includes(`Authorization: Bearer ${token}`)), `${agent} not connected`);
+  assert.ok(said().some((c) => c[0] === 'claude' && c.includes('add') && c.includes(`Authorization: Bearer ${token}`)), 'claude not connected');
+  assert.equal(JSON.parse(fs.readFileSync(at('home', '.copilot', 'mcp-config.json'), 'utf8')).mcpServers['context-bridge'].headers.Authorization, `Bearer ${token}`);
   assert.deepEqual(fs.readdirSync(box('setup')), [], 'the script with the token was left behind');
   assert.equal(fs.readFileSync(box('name.txt'), 'utf8'), 'devbox-7');
   assert.ok(fs.existsSync(box('bin', name)));

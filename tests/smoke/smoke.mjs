@@ -370,15 +370,20 @@ async function setupScript() {
   const settingsFile = path.join(claudeDir, 'settings.json');
   const mine = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo mine' }] };
   fs.writeFileSync(settingsFile, JSON.stringify({ model: 'opus', permissions: { allow: ['Read'] }, hooks: { PostToolUse: [mine] } }));
+  const servers = path.join(user, '.copilot', 'mcp-config.json');
+  fs.mkdirSync(path.dirname(servers));
+  const other = { type: 'local', command: 'x', args: ['one'], env: {}, tools: [] };
+  fs.writeFileSync(servers, JSON.stringify({ mcpServers: { other } }));
   for (let i = 0; i < 2; i++) { // the second run must not add the hooks again
     const r = ps(['-File', box2.script]);
     assert.ok(r.status === 0 && r.stdout.includes('Hub reached'), `Script exit code ${r.status}: ${r.stdout}${r.stderr}`);
     assert.ok(!`${r.stdout}${r.stderr}`.includes(box2.token), 'The script printed the token');
   }
   const added = fs.readFileSync(calls, 'utf8').split(/\r?\n/).filter((l) => l.includes('mcp add'));
-  for (const name of ['claude', 'copilot']) {
-    assert.ok(added.some((l) => l.startsWith(name) && l.includes(`${box2.base}/mcp`) && l.includes(`Bearer ${box2.token}`)), `${name} was not given the hub address and token`);
-  }
+  assert.ok(added.some((l) => l.startsWith('claude') && l.includes(`${box2.base}/mcp`) && l.includes(`Bearer ${box2.token}`)), 'claude was not given the hub address and token');
+  assert.deepEqual(JSON.parse(fs.readFileSync(servers, 'utf8')).mcpServers, {
+    other, 'context-bridge': { type: 'http', url: `${box2.base}/mcp`, headers: { Authorization: `Bearer ${box2.token}` }, tools: ['*'] },
+  });
   const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
   assert.deepEqual([settings.model, settings.permissions, settings.hooks.PostToolUse[0]], ['opus', { allow: ['Read'] }, mine], 'existing Claude settings were changed');
   assert.deepEqual(['SessionStart', 'UserPromptSubmit', 'PostToolUse', 'PostToolUseFailure'].map((e) => settings.hooks[e].length), [1, 1, 2, 1], 'wrong number of hooks');
