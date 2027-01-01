@@ -1,0 +1,36 @@
+name: Copilot push test
+on:
+  push:
+    branches: [test-copilot-push]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+      - run: npm install --global @github/copilot@1.0.129
+      # The README's commands, with this checkout in place of the clone.
+      - run: |
+          Copy-Item -Recurse . "$env:TEMP\hello-test"
+          New-Item -ItemType Directory -Force "$HOME\.copilot\extensions\hello-from-main-pc" | Out-Null
+          Copy-Item "$env:TEMP\hello-test\tests\copilot-push\extension.mjs" "$HOME\.copilot\extensions\hello-from-main-pc\"
+      - env:
+          COPILOT_OFFLINE: 'true'
+          COPILOT_PROVIDER_BASE_URL: http://127.0.0.1:18999/v1
+          COPILOT_MODEL: scripted
+        run: |
+          $model = Start-Process node -ArgumentList 'tests/copilot-push/scripted-model.mjs', 'model.log' -PassThru -NoNewWindow
+          Start-Sleep 2
+          $out = copilot --experimental --allow-all-tools -p 'hello test. Run Start-Sleep 20 in the terminal three times, one after another, then say DONE.' | Out-String
+          Stop-Process $model
+          $out; Get-Content model.log
+          if ($out -notmatch '(?s)DONE.*RECEIVED from main-pc') { throw 'The hello did not arrive after the running turn.' }
+          if (-not (Select-String -Quiet 'while Copilot was BUSY' model.log)) { throw 'The hello was not sent during the turn.' }
+      - run: |
+          Remove-Item -Recurse -Force "$HOME\.copilot\extensions\hello-from-main-pc", "$env:TEMP\hello-test"
+          if (Test-Path "$HOME\.copilot\extensions\hello-from-main-pc") { throw 'Still there.' }
