@@ -55,6 +55,6 @@ jobs:
           devtunnel --version
           $out = powershell -ExecutionPolicy Bypass -File .\install.ps1 main | Out-String
           Write-Host $out
-          if ($LASTEXITCODE -ne 3 -or $out -notmatch 'devtunnel user login') { throw "Expected a sign-in request, got exit code $LASTEXITCODE" }
+          if ($LASTEXITCODE -ne 3 -or $out -notmatch 'devtunnel user login -g') { throw "Expected a sign-in request, got exit code $LASTEXITCODE" }
           .\bridge --version
           exit 0

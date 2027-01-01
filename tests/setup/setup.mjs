@@ -30,11 +30,11 @@ fs.writeFileSync(at('fake.cjs'), `
 const fs = require('fs'); const [name, ...args] = process.argv.slice(2); const line = args.join(' ');
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify([name, ...args, process.pid]) + '\\n');
 if (name !== 'devtunnel') process.exit(0);
-const signedIn = fs.existsSync(${JSON.stringify(signedIn)});
-if (line === 'user show') console.log(signedIn ? 'Logged in as someone@example.com using Microsoft.' : 'Not logged in.');
-if (line === 'user login') process.exit(1); // no browser here, so the code sign-in has to be tried
-if (line === 'user login -d') fs.writeFileSync(${JSON.stringify(signedIn)}, '');
-if (line === 'list') console.log('Found 2 tunnels.\\n\\nTunnel ID                      Host Connections\\nweb-app.usw2                   0\\n${TUNNEL}   1');
+const account = fs.existsSync(${JSON.stringify(signedIn)}) && fs.readFileSync(${JSON.stringify(signedIn)}, 'utf8');
+if (line === 'user show') console.log(account ? 'Logged in as someone using ' + account + '.' : 'Not logged in.');
+if (line === 'user login -g') process.exit(1); // no browser here, so the code sign-in has to be tried
+if (line === 'user login -g -d') fs.writeFileSync(${JSON.stringify(signedIn)}, 'GitHub');
+if (line === 'list') console.log('Found 2 tunnels.\\n\\nTunnel ID                      Host Connections\\nweb-app.usw2                   0\\n' + (account === 'GitHub' ? '${TUNNEL}   1' : ''));
 if (args[0] === 'port') console.log('Port Number  Protocol  Current Connections\\n${boxPort}        http      0');
 if (args[0] === 'connect') require('net').createServer((c) => {
   const up = require('net').connect(${hubPort}, '127.0.0.1'); c.pipe(up).pipe(c); c.on('error', () => up.destroy()); up.on('error', () => c.destroy());
@@ -86,10 +86,12 @@ try {
 
   const opened = at('Downloads', isWindows ? 'context-bridge.exe' : 'context-bridge');
   fs.copyFileSync(built, opened);
+  fs.writeFileSync(signedIn, 'Microsoft');
   let r = start(opened, [], { env });
   const code = await until('a code is shown', () => { if (r.code !== null) throw new Error(r.out); return /type: {3}approve ([A-Z]{4})/.exec(r.out)?.[1]; }, 90);
-  assert.ok(said().some((c) => c.slice(0, 4).join(' ') === 'devtunnel user login -d'), 'the code sign-in was not tried');
-  step('Opened without arguments, it signs in, finds the main PC and shows a code');
+  assert.match(r.out, /has no context bridge tunnel: Logged in as someone using Microsoft/);
+  assert.ok(said().some((c) => c.slice(0, 5).join(' ') === 'devtunnel user login -g -d'), 'the code sign-in was not tried');
+  step('Opened on a devbox with a Microsoft sign-in that cannot see the main PC, it signs in with GitHub, finds the main PC and shows a code');
 
   await until('the hub window announces it', () => /"CPC-Test_1" wants to join/.test(hub.out));
   assert.ok(!hub.out.includes(code), 'the hub window shows the code');
@@ -114,13 +116,15 @@ try {
   await until('the tunnel comes back', async () => tunnels().length > before && await answers(boxPort));
   step('A tunnel that stops is opened again');
 
+  fs.writeFileSync(box('devbox.json'), JSON.stringify({ tunnel: 'context-bridge-ffffffff.usw2', port: boxPort }));
   r = start(opened, [], { env });
   await until('setup ends', () => r.code !== null, 90);
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(r.out, /approve [A-Z]{4}/);
   assert.equal(/Bearer ([^"]+)/.exec(fs.readFileSync(box('curl.txt'), 'utf8'))[1], token);
   await until('the devbox answers', () => answers(boxPort));
-  step('Opened again, it needs no approval and keeps its token');
+  assert.equal(JSON.parse(fs.readFileSync(box('devbox.json'), 'utf8')).tunnel, TUNNEL);
+  step('Opened again after the main PC got a new tunnel, it finds that one, needs no approval and keeps its token');
   console.log('\nALL PASSED');
 } catch (e) {
   console.error(e);

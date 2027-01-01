@@ -20,7 +20,7 @@ Clone this repository on the main PC and run one command. It gets a single progr
 powershell -ExecutionPolicy Bypass -File .\install.ps1 main
 ```
 
-On the devbox, open `bridge.exe` (copied from `~\.context-bridge\bin` on the main PC) and sign in to Dev Tunnels. It finds the main PC and shows a code. Type `approve <code> devbox-1` in the hub window on the main PC, and the devbox is ready.
+On the devbox, open `bridge.exe` (copied from `~\.context-bridge\bin` on the main PC) and sign in to Dev Tunnels with GitHub. It finds the main PC and shows a code. Type `approve <code> devbox-1` in the hub window on the main PC, and the devbox is ready.
 
 This connects Claude Code, Copilot CLI and Codex, whichever are on that machine. The repository and the program hold no tokens: a devbox gets its own token through the private tunnel, once you approve it. If a devbox blocks the program, [scripts with an invite](INSTALL.md#devbox-without-the-program) do the same.
 

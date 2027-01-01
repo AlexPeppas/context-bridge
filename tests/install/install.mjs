@@ -57,6 +57,8 @@ if (args[1] === 'add') {
 if (name === 'devtunnel') {
   const line = args.join(' ');
   if (line === 'user show') console.log(fs.existsSync(${JSON.stringify(signedIn)}) ? 'Logged in as someone@example.com using Microsoft.' : 'Not logged in.');
+  const taken = fs.existsSync(${JSON.stringify(calls)} + '.other-account') && fs.readFileSync(${JSON.stringify(calls)} + '.other-account', 'utf8');
+  if (taken && (args[0] === 'show' || args[0] === 'create') && taken.startsWith(args[1])) process.exit(1);
   if (args[0] === 'create') console.log('Tunnel ID             : ' + args[1] + '.usw2');
   if (args[0] === 'show' && !fs.existsSync(${JSON.stringify(calls)} + '.created')) process.exit(2);
   if (args[0] === 'port') fs.writeFileSync(${JSON.stringify(calls)} + '.created', '');
@@ -126,7 +128,7 @@ try {
 
   r = main.install('main', '-Port', String(port));
   assert.equal(r.code, 3, r.out);
-  assert.match(r.out, /ACTION NEEDED[\s\S]*devtunnel user login/);
+  assert.match(r.out, /ACTION NEEDED[\s\S]*devtunnel user login -g/);
   step('Without a Dev Tunnels sign-in, the installer stops and says what the person must do');
 
   fs.writeFileSync(signedIn, '');
@@ -205,6 +207,20 @@ try {
   assert.ok(said().some((c) => c[0] === 'claude' && c.includes(`Authorization: Bearer ${token(main)}`)));
   assert.equal(said().filter((c) => c[1] === 'host').length, 1);
   step('-NewToken replaces only the main PC token: the old one stops working; machines, shares and the hub stay');
+
+  // After a change of account the old tunnel is out of reach, and its name is still taken.
+  fs.writeFileSync(`${calls}.other-account`, tunnel);
+  const oldHub = fs.readFileSync(main.file('hub.pid'), 'utf8');
+  r = main.install('main');
+  assert.equal(r.code, 0, r.out);
+  const moved = JSON.parse(main.bridge('status', '--json')).tunnel;
+  assert.match(moved, /^context-bridge-[0-9a-f]{8}\.usw2$/);
+  assert.notEqual(moved, tunnel);
+  assert.ok(said().some((c) => c.join(' ') === `devtunnel host ${moved}`), 'the new tunnel was not started');
+  assert.match(r.out, /Open bridge\.exe again/);
+  assert.equal(fs.readFileSync(main.file('hub.pid'), 'utf8'), oldHub);
+  assert.equal(await status(t), 200);
+  step('After a change of account, the main PC gets a new tunnel and devboxes keep their access');
   console.log('\nALL PASSED');
 } catch (e) {
   console.error(e);

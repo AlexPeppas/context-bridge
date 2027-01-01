@@ -2,7 +2,7 @@
 # Does nothing for parts that already run. Use it after a reboot.
 #
 #   powershell -ExecutionPolicy Bypass -File .\start.ps1
-param([switch]$RestartHub) # install.ps1 uses this after replacing the bridge program
+param([switch]$RestartHub, [switch]$RestartTunnel) # install.ps1 uses these after replacing the program or the tunnel
 $ErrorActionPreference = 'Stop'
 $onWindows = $env:OS -eq 'Windows_NT'
 $dir = Join-Path $HOME '.context-bridge'
@@ -31,8 +31,8 @@ function Start-Part([string]$part, [string]$program, [string[]]$arguments, [swit
 if (Test-Path (Join-Path $dir 'config.json')) {
   $config = [IO.File]::ReadAllText((Join-Path $dir 'config.json')) | ConvertFrom-Json
   if (-not $config.tunnel) { throw 'Run install.ps1 main first.' }
-  if ($RestartHub) {
-    $running = Get-Started 'hub'
+  foreach ($part in @(if ($RestartHub) { 'hub' }; if ($RestartTunnel) { 'tunnel' })) {
+    $running = Get-Started $part
     if ($running) { Stop-Process -InputObject $running -Force; $running.WaitForExit() }
   }
   # Approvals are typed in the hub window, so it opens normally.

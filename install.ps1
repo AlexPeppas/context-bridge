@@ -92,7 +92,7 @@ function Install-DevTunnel {
   }
   $r = Invoke-Tool 'devtunnel' @('user', 'show')
   if ($r.Code -or $r.Text -notmatch '(?i)\blogged in\b' -or $r.Text -match '(?i)not logged in|expired') {
-    Stop-ForPerson "Sign in to Dev Tunnels by running this, with the same account on every machine:`n  devtunnel user login`nThen run this again:`n  $self$(if ($Invite) { " -Invite $Invite" })"
+    Stop-ForPerson "Sign in to Dev Tunnels by running this, with the same GitHub account on every machine:`n  devtunnel user login -g`nThen run this again:`n  $self$(if ($Invite) { " -Invite $Invite" })"
   }
   Write-Host 'Dev Tunnels: signed in.'
 }
@@ -117,6 +117,7 @@ function Wait-Hub([string]$otherwise) {
 if ($Role -eq 'main') {
   if (Test-Path (Join-Path $home_ 'devbox.json')) { throw "This machine is set up as a devbox ($home_\devbox.json). Remove that file to make it the main PC." }
   $changed = Install-Bridge
+  $newTunnel = $false
   Install-DevTunnel
 
   if (-not (Test-Path (Join-Path $home_ 'config.json'))) {
@@ -126,11 +127,16 @@ if ($Role -eq 'main') {
   $status = Invoke-Bridge @('status', '--json') | ConvertFrom-Json
   $Port = $status.port
 
-  $tunnel = $status.tunnel
+  $tunnel = $old = $status.tunnel
   if (-not $tunnel -or (Invoke-Tool 'devtunnel' @('show', $tunnel)).Code) {
     # An expired tunnel is created again under the same name, so devboxes keep working.
     $id = if ($tunnel) { $tunnel.Split('.')[0] } else { 'context-bridge-' + [guid]::NewGuid().ToString('N').Substring(0, 8) }
     $r = Invoke-Tool 'devtunnel' @('create', $id)
+    if ($r.Code -and $old) {
+      # Another account still has the name, for example after a change from a Microsoft to a GitHub sign-in.
+      $id = 'context-bridge-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+      $r = Invoke-Tool 'devtunnel' @('create', $id)
+    }
     if ($r.Code) { throw "devtunnel create failed: $($r.Text)" }
     # The service may add a region to the name, such as "name.usw2".
     $tunnel = [regex]::Match($r.Text, [regex]::Escape($id) + '(\.[a-z0-9]+)?').Value
@@ -139,9 +145,10 @@ if ($Role -eq 'main') {
     if ($r.Code) { throw "devtunnel port create failed: $($r.Text)" }
     Invoke-Bridge @('set-tunnel', $tunnel) | Out-Null
     Write-Host "Private tunnel created: $tunnel"
+    $newTunnel = $true
   }
 
-  & (Join-Path $PSScriptRoot 'start.ps1') -RestartHub:$changed
+  & (Join-Path $PSScriptRoot 'start.ps1') -RestartHub:$changed -RestartTunnel:$newTunnel
   Wait-Hub 'The hub did not start. Run ".\bridge hub" to see why.'
 
   $token = $null
@@ -151,6 +158,7 @@ if ($Role -eq 'main') {
   & (Join-Path $PSScriptRoot 'connect.ps1') -Name $status.main -Token $token -Port $Port
 
   if ($NewToken) { Write-Host 'The main PC has a new token, and the old one no longer works. Restart open agent sessions on this PC.' }
+  if ($old -and $tunnel -ne $old) { Write-Host "The tunnel changed from $old to $tunnel. Open bridge.exe again on each devbox, signed in with the same account." }
   Write-Host "`nREADY: the main PC is set up. Keep the hub and tunnel windows open."
   Write-Host 'Next, make an invite for each devbox:  .\bridge invite devbox-1'
   Write-Host 'Share a folder with it:                .\bridge share notes <folder> --machines devbox-1'

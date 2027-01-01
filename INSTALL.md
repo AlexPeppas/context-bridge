@@ -12,7 +12,7 @@ For people and for agents. Every command runs in PowerShell from the root of thi
 
 **Steps only a person can do**
 
-- Sign in to Dev Tunnels: `devtunnel user login` opens a browser. Use the same account on every machine.
+- Sign in to Dev Tunnels: `devtunnel user login -g` opens a browser for the GitHub sign-in. Use the same account on every machine.
 - Sign in to GitHub on each machine that clones this repository, if it is private.
 - Type `approve` or `deny` in the hub window for private questions.
 - Restart agent sessions that were open during the install.
@@ -38,7 +38,7 @@ Then connect each devbox as described below, and share a folder with it. Start w
 Needs Claude Code, Copilot CLI or Codex already installed. It needs no clone, no GitHub access and no invite.
 
 1. Copy `~\.context-bridge\bin\bridge.exe` from the main PC to the devbox, for example with copy and paste through the Windows App. The same file works for every devbox.
-2. Open it on the devbox, and sign in to Dev Tunnels in the browser with the same account as on the main PC.
+2. Open it on the devbox, and sign in to Dev Tunnels in the browser with the same GitHub account as on the main PC. If the devbox is signed in already, this step is skipped when that account can see the main PC.
 3. It shows a four-letter code. In the hub window on the main PC, type `approve <code> devbox-1`. Without a name, the devbox gets its computer's name. Add `isolated` for an experiment that must not receive findings from other machines.
 
 The program downloads Microsoft's `devtunnel` command if it is missing and checks its signature, finds the main PC through your account, connects the agents it finds, and keeps the connection open in a small window, also after a reboot. `machines` in the hub window shows which devboxes are connected.
@@ -79,6 +79,10 @@ If a token was shown to someone, replace it. Machines, shares, findings and docu
 - **Devbox:** on the main PC, revoke it with `remove-machine <name>`, make a new `invite`, and add it to its shares again. Then run the command from the invite on the devbox.
 
 The old token stops working at once. Restart the agent sessions that were open on that machine.
+
+## Change the Dev Tunnels account
+
+A tunnel belongs to the account that made it. To move from a Microsoft to a GitHub sign-in, start on the main PC: run `devtunnel user login -g`, then `install.ps1 main`, which makes a new tunnel if the account cannot use the old one. Then open `bridge.exe` again on each devbox. Devboxes keep their names, shares and access.
 
 ## After a reboot
 

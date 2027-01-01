@@ -5,8 +5,8 @@ use std::{
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::LazyLock,
-    thread::sleep,
+    sync::{LazyLock, mpsc},
+    thread::{self, sleep},
     time::{Duration, Instant},
 };
 
@@ -91,8 +91,15 @@ fn devtunnel(home: &Path) -> Result<PathBuf> {
     Ok(file)
 }
 
+/// Runs a command that needs nobody, and gives up on it after a minute instead of waiting without an end.
 fn output(program: &Path, args: &[&str]) -> Result<(bool, String)> {
-    let out = Command::new(program).args(args).stdin(Stdio::null()).output().with_context(|| format!("Could not run {}", program.display()))?;
+    let shown = format!("\"{}\" {}", program.display(), args.join(" "));
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null());
+    let (done, result) = mpsc::channel();
+    thread::spawn(move || done.send(command.output()));
+    let out = result.recv_timeout(Duration::from_secs(60)).ok().with_context(|| format!("No answer after a minute from {shown}. Run it in a terminal to see why."))?;
+    let out = out.with_context(|| format!("Could not run {shown}"))?;
     Ok((out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_owned()))
 }
 
@@ -104,15 +111,13 @@ fn account(program: &Path) -> Result<Option<String>> {
     Ok((ok && IN.is_match(&text) && !OUT.is_match(&text)).then_some(text))
 }
 
+/// Opens the GitHub sign-in and returns the signed-in account.
 fn sign_in(program: &Path) -> Result<String> {
-    if let Some(account) = account(program)? {
-        return Ok(account);
-    }
-    println!("\nSign in to Dev Tunnels with the same account as on your main PC. A browser opens now.");
-    let login = |args: &[&str]| Command::new(program).args(["user", "login"]).args(args).status().is_ok_and(|s| s.success());
+    println!("\nSign in to Dev Tunnels with the same GitHub account as on your main PC. A browser opens now.");
+    let login = |args: &[&str]| Command::new(program).args(["user", "login", "-g"]).args(args).status().is_ok_and(|s| s.success());
     if !login(&[]) {
         println!("\nThat did not work. Trying a sign-in with a code instead:");
-        login(&["-d"]);
+        ensure!(login(&["-d"]), "The GitHub sign-in did not finish. Open this program again to retry.");
     }
     account(program)?.context("Dev Tunnels is not signed in. Open this program again to retry.")
 }
@@ -131,17 +136,30 @@ fn port_in(list: &str) -> Option<u16> {
 }
 
 /// install.ps1 names the main PC's tunnel context-bridge-<8 hex digits>, and the list holds only this account's tunnels.
-fn find_main_pc(program: &Path, account: &str, saved: Option<Devbox>) -> Result<Devbox> {
-    let (ok, list) = output(program, &["list"])?;
-    ensure!(ok, "Could not list your dev tunnels: {list}");
-    let mut found = tunnels_in(&list);
+fn find_main_pc(program: &Path, saved: Option<Devbox>) -> Result<Devbox> {
+    let list = || {
+        let (ok, list) = output(program, &["list"])?;
+        ensure!(ok, "Could not list your dev tunnels: {list}");
+        Ok(tunnels_in(&list))
+    };
+    let (mut account, fresh) = match account(program)? {
+        Some(account) => (account, false),
+        None => (sign_in(program)?, true),
+    };
+    println!("Dev Tunnels: signed in. Looking for your main PC's tunnel...");
+    let mut found = list()?;
+    if found.is_empty() && !fresh && !account.to_lowercase().contains("github") {
+        println!("The account signed in here has no context bridge tunnel: {account}");
+        account = sign_in(program)?;
+        found = list()?;
+    }
     if let Some(saved) = saved.filter(|s| found.contains(&s.tunnel)) {
         return Ok(saved);
     }
     let tunnel = match found.len() {
         0 => bail!(
-            "This account has no context bridge tunnel. On the main PC, run install.ps1 main, and sign in to the same account there.\n\
-             Here: {account}\nTo use another account, run \"{}\" user logout, then open this program again.",
+            "This account has no context bridge tunnel: {account}\n\
+             \"devtunnel user show\" on the main PC shows the account to use. To change the one here, run \"{}\" user login -g, then open this program again.",
             program.display()
         ),
         1 => found.remove(0),
@@ -267,13 +285,11 @@ pub fn setup(home: &Path) -> Result<()> {
     println!("Context bridge {}: connecting this devbox to your main PC.\n", env!("CARGO_PKG_VERSION"));
     let program = install_self(home)?;
     let devtunnel = devtunnel(home)?;
-    let account = sign_in(&devtunnel)?;
-    println!("Dev Tunnels: signed in.");
-
     let settings = home.join("devbox.json");
     let saved = fs::read(&settings).ok().and_then(|text| serde_json::from_slice(&text).ok());
-    let devbox = find_main_pc(&devtunnel, &account, saved)?;
+    let devbox = find_main_pc(&devtunnel, saved)?;
     fs::write(&settings, serde_json::to_vec_pretty(&devbox)?)?;
+    println!("Connecting through {}. This can take a minute...", devbox.tunnel);
     start_connection(home, &program)?;
 
     let (http, base) = (http()?, format!("http://127.0.0.1:{}", devbox.port));
@@ -281,7 +297,7 @@ pub fn setup(home: &Path) -> Result<()> {
     while !hub_answers(&http, &base) {
         ensure!(
             started.elapsed() < Duration::from_secs(60),
-            "The main PC did not answer through the tunnel {}. Check that its hub and tunnel windows are open. The small \"connect\" window here shows the tunnel's own messages.",
+            "The main PC did not answer through the tunnel {}. Check that its hub and tunnel windows are open. Here, close any older \"devtunnel connect\" window. The small \"connect\" window here shows the tunnel's own messages.",
             devbox.tunnel
         );
         sleep(Duration::from_secs(1));
@@ -334,7 +350,7 @@ pub fn connect(home: &Path) -> Result<()> {
 
     let mut tunnel: Option<Tunnel> = None;
     let (mut wait, mut next_start, mut next_ping) = (5, Instant::now(), Instant::now());
-    let mut last_answer = Instant::now();
+    let (mut last_answer, mut port_taken) = (Instant::now(), false);
     while !replaced() {
         if tunnel.as_mut().is_some_and(|t| !matches!(t.0.try_wait(), Ok(None))) {
             println!("The tunnel stopped. Trying again in {wait} seconds. If this keeps happening, open the program again to sign in.");
@@ -343,10 +359,17 @@ pub fn connect(home: &Path) -> Result<()> {
             wait = (wait * 2).min(60);
         }
         // A taken port means another tunnel is still open here, such as one from start.ps1. Take over when it closes.
-        if tunnel.is_none() && Instant::now() >= next_start && TcpListener::bind((Ipv4Addr::LOCALHOST, devbox.port)).is_ok() {
-            tunnel = Some(Tunnel(Command::new(&program).args(["connect", &devbox.tunnel]).stdin(Stdio::null()).spawn()?));
-            last_answer = Instant::now();
-            next_ping = Instant::now() + Duration::from_secs(5);
+        if tunnel.is_none() && Instant::now() >= next_start {
+            if TcpListener::bind((Ipv4Addr::LOCALHOST, devbox.port)).is_ok() {
+                // It keeps this window's keyboard input, as when a person runs it.
+                tunnel = Some(Tunnel(Command::new(&program).args(["connect", &devbox.tunnel]).spawn()?));
+                last_answer = Instant::now();
+                next_ping = Instant::now() + Duration::from_secs(5);
+                port_taken = false;
+            } else if !port_taken {
+                println!("Another program uses port {}, probably an older \"devtunnel connect\" window. This one takes over when that closes.", devbox.port);
+                port_taken = true;
+            }
         }
         if Instant::now() >= next_ping {
             next_ping = Instant::now() + Duration::from_secs(60);
