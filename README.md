@@ -145,6 +145,6 @@ After every push to `main` that passes the tests, GitHub Actions puts the progra
 
 On Linux and macOS the program works, but the installer is only tested for Windows main PCs. There, build it, then use `bridge init`, `bridge hub`, `bridge set-tunnel` and `devtunnel host` by hand.
 
-The last JavaScript version is the tag `v0.4.5`. It uses the same data folder, so you can go back to it.
+The last JavaScript version (0.4.5) is the branch `javascript`. It uses the same data folder, so you can go back to it.
 
 [tests/integration](tests/integration/README.md) checks a main PC with real devboxes.

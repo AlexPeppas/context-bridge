@@ -88,7 +88,7 @@ A devbox that ran the program connects by itself. On the main PC, and on a devbo
 
 - **The main PC did not answer:** check that it is awake, that the hub and tunnel windows are open, and that both machines use the same Dev Tunnels account.
 - **Calls go to a company proxy:** if `HTTP_PROXY` is set, also set `NO_PROXY` to include `127.0.0.1,localhost`.
-- **The PC blocks the bridge program:** it is not signed, so a company policy such as App Control, AppLocker or an antivirus rule may stop it. Ask whether it can be allowed. Do not try to get around the policy. The last JavaScript version runs on Node.js instead: `git checkout v0.4.5`, then follow its INSTALL.md. Both versions use the same data.
+- **The PC blocks the bridge program:** it is not signed, so a company policy such as App Control, AppLocker or an antivirus rule may stop it. Ask whether it can be allowed. Do not try to get around the policy. The last JavaScript version runs on Node.js instead: `git fetch` and `git checkout javascript`, then follow its INSTALL.md. Both versions use the same data.
 - **Port 8787 is taken:** on the main PC, install with `-Port <other>` the first time. Invites carry the port.
 
 ## Other systems or harnesses
