@@ -171,6 +171,35 @@ try {
   fs.writeFileSync(path.join(app, 'Cargo.toml'), cargo);
   step('While a newer program is not published yet, the installed one is kept');
 
+  const newer = (content) => {
+    fs.writeFileSync(path.join(origin, asset), content, { mode: 0o755 });
+    git('-C', origin, 'commit', '--quiet', '-am', 'newer');
+    fs.writeFileSync(path.join(app, 'Cargo.toml'), 'version = "99.0.0"\n');
+  };
+  newer('this cannot run');
+  const working = pid();
+  r = main.install('main');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /did not let version 99\.0\.0 run, so it keeps bridge[\s\S]*READY/);
+  r = main.install('main');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /99\.0\.0 was blocked on this PC before[\s\S]*READY/);
+  assert.equal(pid(), working, 'the working hub was restarted');
+  fs.rmSync(main.file('bin', 'blocked.txt'));
+  step('A newer program that is blocked leaves the working one and its hub alone, and is not tried again');
+
+  if (!isWindows) {
+    newer('#!/bin/sh\n[ "$1" = --version ] && echo bridge 99.0.0 && exit\n[ "$1" = hub ] && exit 1\nexec "$0.old" "$@"\n');
+    r = main.install('main');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /did not keep running, so this PC goes back to bridge[\s\S]*READY/);
+    fs.rmSync(main.file('bin', 'blocked.txt'));
+    step('When a newer hub does not keep running, the previous program comes back');
+  }
+  fs.copyFileSync(built, path.join(origin, asset));
+  git('-C', origin, 'commit', '--quiet', '-am', 'back');
+  fs.writeFileSync(path.join(app, 'Cargo.toml'), cargo);
+
   // A hub started for a trial in another folder holds the pid, but nothing answers on this port.
   main.stop('hub');
   main.bridge('init', '--port', String(port + 2), { CONTEXT_BRIDGE_HOME: main.file('trial') });

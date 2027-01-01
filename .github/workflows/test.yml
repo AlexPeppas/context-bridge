@@ -32,7 +32,11 @@ jobs:
           path: out
           pattern: bridge-*-x64*
           merge-multiple: true
+      # Each version is published once, so its hash stays the same for security reviews.
       - run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          git fetch --quiet --depth 1 origin bin && git show FETCH_HEAD:bridge-linux-x64 > "$RUNNER_TEMP/published" && chmod +x "$RUNNER_TEMP/published"
+          if [ "$("$RUNNER_TEMP/published" --version)" = "bridge $version" ]; then echo "Version $version is already published."; exit 0; fi
           cp .gitattributes out/
           cd out
           git init --quiet -b bin

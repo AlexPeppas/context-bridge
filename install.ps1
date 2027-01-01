@@ -17,6 +17,7 @@ $home_ = Join-Path $HOME '.context-bridge'
 $env:CONTEXT_BRIDGE_HOME = $null
 $curl = if ($onWindows) { 'curl.exe' } else { 'curl' }
 $bridge = Join-Path (Join-Path $home_ 'bin') $(if ($onWindows) { 'bridge.exe' } else { 'bridge' })
+$blocked = Join-Path (Join-Path $home_ 'bin') 'blocked.txt'
 $self = 'powershell -ExecutionPolicy Bypass -File .\install.ps1 ' + $Role
 
 function Stop-ForPerson([string]$text) {
@@ -37,20 +38,17 @@ function Invoke-Bridge([string[]]$arguments) {
   return $r.Text
 }
 
-function Test-Version([string]$program, [string]$version) {
-  if (-not (Test-Path $program)) { return $false }
-  try { $r = Invoke-Tool $program @('--version') } catch { $r = [pscustomobject]@{ Text = "$_"; Code = 1 } }
-  if ($r.Code) {
-    Stop-ForPerson "This PC did not let the bridge program run: $program`nIt is not signed, so a company policy may block it. Ask whether it can be allowed. INSTALL.md says what to do otherwise.`n$($r.Text)"
-  }
-  return $r.Text -eq "bridge $version"
+# What the program says its version is, or an error when it does not run.
+function Get-BridgeVersion([string]$program) {
+  if (-not (Test-Path $program)) { throw 'The file is gone. Security software may have removed it.' }
+  $r = Invoke-Tool $program @('--version')
+  if ($r.Code) { throw "It ended with code $($r.Code). $($r.Text)" }
+  return $r.Text
 }
 
-# Puts the program that matches this clone in place. GitHub builds it from the main branch and keeps it on the
-# "bin" branch, so Git's own sign-in is enough to fetch it. Returns whether the program changed.
-function Install-Bridge {
-  $version = [regex]::Match([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Cargo.toml')), '(?m)^version = "([^"]+)"').Groups[1].Value
-  if (Test-Version $bridge $version) { return $false }
+# Downloads the program that GitHub built from the main branch. It is on the "bin" branch, so Git's own sign-in is
+# enough to fetch it. Returns its path.
+function Get-NewBridge {
   $dir = Split-Path $bridge
   New-Item -ItemType Directory -Force $dir | Out-Null
   $asset = if ($onWindows) { 'bridge-windows-x64.exe' } elseif ($IsMacOS) { 'bridge-macos-arm64' } else { 'bridge-linux-x64' }
@@ -60,13 +58,41 @@ function Install-Bridge {
   if ($r.Code) { throw "Could not fetch the bridge program: $($r.Text)" }
   Remove-Item $new -ErrorAction SilentlyContinue
   Add-Type -AssemblyName System.IO.Compression.FileSystem
-  [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dir)
-  Remove-Item $zip
+  try { [IO.Compression.ZipFile]::ExtractToDirectory($zip, $dir) } catch { Write-Host "$_" } # the version check reports it
+  Remove-Item $zip -ErrorAction SilentlyContinue
   if (-not $onWindows) { chmod +x $new }
-  if (-not (Test-Version $new $version)) {
+  return $new
+}
+
+# Puts the program that matches this clone in place, and returns whether it changed. When that program is blocked or
+# not available, a working older one stays. A blocked version is not tried again, so security software is left alone.
+function Install-Bridge {
+  $version = [regex]::Match([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Cargo.toml')), '(?m)^version = "([^"]+)"').Groups[1].Value
+  $old = $null
+  if (Test-Path $bridge) { try { $old = Get-BridgeVersion $bridge } catch { Write-Host "The installed bridge program does not run: $_" } }
+  if ($old -eq "bridge $version") { return $false }
+  if ($old -and (Test-Path $blocked) -and [IO.File]::ReadAllText($blocked).Trim() -eq $version) {
+    Write-Host "Version $version was blocked on this PC before, so it keeps $old. To try again after it is allowed, delete $blocked"
+    return $false
+  }
+  try { $new = Get-NewBridge } catch {
+    if (-not $old) { throw }
+    Write-Host "$_`nThis PC keeps $old for now."
+    return $false
+  }
+  try { $found = Get-BridgeVersion $new } catch {
+    Remove-Item $new -ErrorAction SilentlyContinue
+    if ($old) {
+      [IO.File]::WriteAllText($blocked, $version)
+      Write-Host "This PC did not let version $version run, so it keeps $old. Leave the block in place and ask IT whether the program can be allowed.`n$_"
+      return $false
+    }
+    Stop-ForPerson "This PC did not let the bridge program run: $new`nIt is not signed, so a company policy may block it. Ask whether it can be allowed. INSTALL.md says what to do otherwise.`n$_"
+  }
+  if ($found -ne "bridge $version") {
     Remove-Item $new
-    if (Test-Path $bridge) {
-      Write-Host "Version $version is not published yet, so this PC keeps $((Invoke-Tool $bridge @('--version')).Text) for now. Run this again later to update."
+    if ($old) {
+      Write-Host "Version $version is not published yet, so this PC keeps $old for now. Run this again later to update."
       return $false
     }
     Stop-ForPerson "The program for version $version is not published. Run `"git pull`" here. If that changes nothing, GitHub may still be building it: wait 10 minutes. Then run this again:`n  $self"
@@ -157,7 +183,15 @@ if ($Role -eq 'main') {
   $answer = Get-HubStatus @() # a hub says 401 to a request without a token, and 000 means that nothing answers
   if ($answer -notin '401', '000') { throw "Another program answers on port $Port. Close it, then run this again." }
   & (Join-Path $PSScriptRoot 'start.ps1') -RestartHub:($changed -or $answer -eq '000') -RestartTunnel:$newTunnel
-  Wait-Hub 'The hub did not start. Run ".\bridge hub" to see why.'
+  try { Wait-Hub 'The hub did not start. Run ".\bridge hub" to see why.' } catch {
+    # Security software can also stop a program after its first start. Go back to the one that worked.
+    if (-not $changed -or -not (Test-Path "$bridge.old")) { throw }
+    [IO.File]::WriteAllText($blocked, [regex]::Match([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Cargo.toml')), '(?m)^version = "([^"]+)"').Groups[1].Value)
+    Move-Item "$bridge.old" $bridge -Force
+    Write-Host "The new program did not keep running, so this PC goes back to $(Get-BridgeVersion $bridge)."
+    & (Join-Path $PSScriptRoot 'start.ps1') -RestartHub
+    Wait-Hub 'The hub did not start. Run ".\bridge hub" to see why.'
+  }
 
   $token = $null
   if (-not $NewToken -and (Test-Joined)) { $token = [regex]::Match([IO.File]::ReadAllText((Join-Path $home_ 'curl.txt')), 'Bearer ([^"\s]+)').Groups[1].Value }
