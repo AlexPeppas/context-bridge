@@ -19,7 +19,7 @@ const { evaluate } = await import('./evaluate.mjs');
 
 const isWindows = process.platform === 'win32';
 const MAIN = 'main-pc';
-const AGENTS = ['claude', 'copilot', 'none'];
+const AGENTS = ['claude', 'copilot', 'copilot-app', 'none'];
 const here = path.dirname(fileURLToPath(import.meta.url));
 const home = process.env.CONTEXT_BRIDGE_ITEST_HOME || path.join(os.homedir(), '.context-bridge-itest');
 const hubHome = path.join(home, 'hub');
@@ -40,7 +40,8 @@ const HELP = `Context bridge integration test. Run on the main PC.
         [--port <n>] [--force]   --force replaces an earlier setup
   run   [--timeout 60]           each time: starts the test hub, waits, writes the report
 
-Agents: claude, copilot, or none (skips the agent checks for that machine).`;
+Agents: claude, copilot (the command line program), copilot-app (a devbox only: you paste
+two prompts into the app when the script asks), or none (skips that machine's agent checks).`;
 
 const { positionals: [command], values } = parseArgs({
   allowPositionals: true,
@@ -93,12 +94,12 @@ function setup() {
     const [name, harness = 'none'] = s.trim().split('=');
     if (!/^[a-z0-9][a-z0-9-]{0,30}$/.test(name)) throw new Error(`"${name}": box names use a-z, 0-9 and "-".`);
     if (name === MAIN) throw new Error(`Set the agent on this PC with --main ${harness}.`);
-    if (!AGENTS.includes(harness)) throw new Error(`"${harness}": use claude, copilot or none.`);
+    if (!AGENTS.includes(harness)) throw new Error(`"${harness}": use claude, copilot, copilot-app or none.`);
     return { name, harness };
   });
   const names = [...boxes.map((b) => b.name), ...(values.isolated ? [values.isolated] : [])];
   const mainHarness = values.main ?? 'claude';
-  if (!AGENTS.includes(mainHarness)) throw new Error(`"${mainHarness}": use claude, copilot or none.`);
+  if (!AGENTS.includes(mainHarness) || mainHarness === 'copilot-app') throw new Error(`"${mainHarness}": use claude, copilot or none.`);
   if (new Set(names).size !== names.length) throw new Error('Each box needs its own name.');
   if (values.repo && /^[a-z+]+:\/\/[^/]*:[^/]*@/i.test(values.repo)) throw new Error('The repository address contains a password or token. Use one without it.');
   if (fs.existsSync(home)) {
@@ -218,7 +219,7 @@ async function run() {
     const tunnel = installed(state.bridge).tunnel ?? '<tunnel>';
     console.log(`Run ${id}: the test hub is up on 127.0.0.1:${port}.
 1. The tunnel must be running here (devtunnel host ${tunnel}) and on each devbox (devtunnel connect ${tunnel}).
-   It normally runs already. Opening the bridge program on a devbox starts it there.
+   It normally runs already. If not, start.ps1 starts it on a devbox.
 2. On each devbox: powershell -ExecutionPolicy Bypass -File .\\itest-<box>.ps1
 Waiting for ${[...new Set([...boxes.map((b) => b.name), isolated.host])].join(', ')} (up to ${minutes} min; Ctrl+C stops early and still writes a report).\n`);
 

@@ -3,8 +3,7 @@
 // the bridge's tools in order. Usage: scripted-model.mjs <claude|copilot> <log file>; prints its port.
 import fs from 'node:fs';
 import http from 'node:http';
-const [harness, logFile] = process.argv.slice(2);
-const agent = `${harness}-agent`;
+const logFile = process.argv[3];
 const code = (t) => /\d{4,5}-\d{4,5}-\d{4,5}/.exec(t)?.[0] ?? 'no code seen';
 
 /** The next tool call for a prompt, given the results so far, or null when finished. */
@@ -54,6 +53,7 @@ const server = http.createServer(async (req, res) => {
   }
   fs.appendFileSync(logFile, `${req.url} results=${results.length} tools=${tools.length} bridge=${tools.filter((t) => /context.bridge/.test(t)).length} next=${step?.[0]} found=${tool}\n${results.at(-1)?.slice(0, 300) ?? ''}\n`);
   const text = step ? `The tool ${step[0]} is not available.` : 'Finished.';
+  const agent = /pass agent (\S+) whenever/.exec(prompt)?.[1];
   const args = step && JSON.stringify(tool === 'ToolSearch' ? step[1] : { ...step[1], agent });
   const sse = (events) => {
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });

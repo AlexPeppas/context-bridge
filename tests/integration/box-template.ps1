@@ -145,7 +145,7 @@ function Get-TouchedFiles {
   $codex = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
   $copilot = if ($env:COPILOT_HOME) { $env:COPILOT_HOME } else { Join-Path $HOME '.copilot' }
   return @((Join-Path $claude 'settings.json'), (Join-Path $claude 'settings.json.before-context-bridge'), (Join-Path $codex 'config.toml'),
-    (Join-Path (Join-Path $copilot 'hooks') 'context-bridge.json'))
+    (Join-Path (Join-Path $copilot 'hooks') 'context-bridge.json'), (Join-Path $copilot 'mcp-config.json'), (Join-Path $copilot 'mcp-config.json.before-context-bridge'))
 }
 function Get-ShaOrNone([string]$file) { if (Test-Path -LiteralPath $file) { return Get-Sha $file } else { return '' } }
 
@@ -178,6 +178,19 @@ function Connect-Box {
     [IO.File]::WriteAllText($Marker, ($state | ConvertTo-Json), $Utf8)
   }
   if ($text -notmatch 'Hub reached') { throw "The bridge setup script did not reach the hub: $text" }
+  # One agent that fails is only a warning there. It matters here if it is the agent under test.
+  $label = switch ($Run.harness) { 'claude' { 'Claude Code' } 'copilot' { 'Copilot' } 'copilot-app' { 'Copilot' } }
+  if ($label -and $text -match "$label was not connected") { throw "The bridge setup script did not connect ${label}: $text" }
+}
+
+# Takes the bridge out of Copilot's server list. Not with "copilot mcp remove": next to the Copilot app,
+# "copilot" can be a launcher with no CLI behind it.
+function Remove-CopilotServer([string]$file) {
+  if (-not (Test-Path -LiteralPath $file)) { return }
+  $config = [IO.File]::ReadAllText($file) | ConvertFrom-Json
+  if (-not $config.mcpServers -or -not $config.mcpServers.'context-bridge') { return }
+  $config.mcpServers.PSObject.Properties.Remove('context-bridge')
+  [IO.File]::WriteAllText($file, ($config | ConvertTo-Json -Depth 50), $Utf8)
 }
 
 function Disconnect-Box {
@@ -186,11 +199,11 @@ function Disconnect-Box {
   $files = @(Get-TouchedFiles)
   # A file that something else changed during the test is not overwritten.
   $changed = @(for ($i = 0; $i -lt $files.Count; $i++) { @($state.after).Count -and (Get-ShaOrNone $files[$i]) -ne @($state.after)[$i] })
-  foreach ($h in 'claude', 'copilot', 'codex') {
-    if (-not (Get-Command $h -ErrorAction SilentlyContinue)) { continue }
-    if ($h -eq 'claude') { Invoke-Program { claude mcp remove --scope user context-bridge } | Out-Null }
-    else { Invoke-Program { & $h mcp remove context-bridge } | Out-Null }
-  }
+  if (Get-Command claude -ErrorAction SilentlyContinue) { Invoke-Program { claude mcp remove --scope user context-bridge } | Out-Null }
+  if (Get-Command codex -ErrorAction SilentlyContinue) { Invoke-Program { codex mcp remove context-bridge } | Out-Null }
+  $copilotFile = $files | Where-Object { $_ -like '*mcp-config.json' }
+  try { Remove-CopilotServer $copilotFile }
+  catch { Write-Warning "Could not take the test hub out of ${copilotFile}: $($_.Exception.Message)" }
   $curlFile = Join-Path $BridgeDir 'curl.txt'
   $savedCurl = Join-Path $BridgeDir 'itest-saved-curl.txt'
   if ($state.installed) {
@@ -204,14 +217,16 @@ function Disconnect-Box {
         if (Test-Path -LiteralPath $f) { $port = ([IO.File]::ReadAllText($f) | ConvertFrom-Json).port }
       }
       $text = $BridgeSetup -replace "(?m)^\`$token = '.*'", "`$token = '$token'" -replace '(?m)^\$port = \d+', "`$port = $port"
-      Invoke-BridgeSetup $text | Out-Null
+      $out = Invoke-BridgeSetup $text
+      if ($out -match 'was not connected') { throw $out.Replace($token, '<token>') }
       Say 'Connected this box to your normal bridge again.'
     }
-    catch { Write-Warning "Your normal bridge was not fully reconnected: $($_.Exception.Message) $(if ($Config.isMain) { 'Run install.ps1 main again.' } else { 'Open the bridge program on this devbox again, or run install.ps1 devbox if it was set up with that. It keeps its access.' })" }
+    catch { Write-Warning "Your normal bridge was not fully reconnected: $($_.Exception.Message) $(if ($Config.isMain) { 'Run install.ps1 main again.' } else { 'Run install.ps1 devbox again. It needs no invite.' })" }
     Copy-Item -LiteralPath $savedCurl $curlFile -Force
   }
   else { Remove-Item -LiteralPath $curlFile -Force -ErrorAction SilentlyContinue }
-  for ($i = 0; $i -lt $files.Count; $i++) {
+  # A run that was interrupted may come from an older script that saved fewer files.
+  for ($i = 0; $i -lt [Math]::Min($files.Count, @($state.before).Count); $i++) {
     $saved = Join-Path $BridgeDir "itest-saved-$i"
     if ($changed[$i]) {
       if (-not $state.installed) { Write-Warning "$($files[$i]) changed during the test, so it was not restored. Remove any hooks there that mention .context-bridge/curl.txt." }
@@ -363,6 +378,7 @@ function Test-Isolated([string]$token) {
 # line without quotes, because Windows PowerShell and .cmd launchers mangle anything else.
 function Invoke-Agent([string]$prompt) {
   $harness = $Run.harness
+  if ($harness -eq 'copilot-app') { Invoke-App $prompt; return }
   $job = Start-Job -ArgumentList $harness, $prompt, $Work -ScriptBlock {
     param($harness, $prompt, $dir)
     Set-Location -LiteralPath $dir
@@ -378,6 +394,16 @@ function Invoke-Agent([string]$prompt) {
   Write-Host ($text -replace '(?m)^', '          | ')
   if (-not $done) { throw "$harness did not finish within 10 minutes. Last output: $text" }
   if ($text -notmatch 'exit code 0\s*$') { throw "$harness ended with an error: $text" }
+}
+
+# The Copilot app cannot be started with a prompt from here, so a person pastes it.
+function Invoke-App([string]$prompt) {
+  $copied = $true
+  try { Set-Clipboard -Value $prompt } catch { $copied = $false }
+  Write-Host ''
+  Say "YOUR TURN: open a NEW session in the Copilot app and $(if ($copied) { 'paste (the text below is on your clipboard)' } else { 'copy the text below into it' })."
+  Write-Host "Allow the context-bridge tools if the app asks.`n`n$prompt`n"
+  Read-Host 'When the app has finished, press Enter here' | Out-Null
 }
 
 # Waits for a finding or handover without marking it as read, so the agent is the one that receives it.
@@ -399,6 +425,12 @@ function Test-Agent {
   $senders = @($Run.others | Where-Object { $_.harness -ne 'none' } | ForEach-Object { $_.name })
   $rules = "This is an integration test with made-up data. Use only the tools of the context-bridge MCP server, and pass agent $agent whenever a tool has an agent parameter."
   Step 'agent' "find $($Run.harness)" {
+    if ($Run.harness -eq 'copilot-app') {
+      $Report.agentVersion = 'Copilot app, prompts pasted by a person'
+      Say 'YOUR TURN: quit the Copilot app completely and open it again, so that it connects to the test hub.'
+      Read-Host 'Press Enter when it is open' | Out-Null
+      return
+    }
     if (-not (Get-Command $Run.harness -ErrorAction SilentlyContinue)) { throw "$($Run.harness) is not installed or not on PATH." }
     $Report.agentVersion = (Invoke-Program { & $Run.harness --version }).Trim()
   }
@@ -474,4 +506,5 @@ finally {
   if (-not $Keep) { Say 'Putting this box back as it was. Keep this window open...'; Disconnect-Box }
   Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
 }
+if ($Run.harness -eq 'copilot-app' -and -not $Keep) { Say 'Quit the Copilot app and open it again, so that it goes back to your normal bridge.' }
 Say 'Finished. The verdict is on the main PC.'

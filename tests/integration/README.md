@@ -7,7 +7,7 @@ Checks that context really moves between your main PC and your devboxes over a d
 ## Before you start
 
 - Install the bridge on the main PC and on each devbox as described in [INSTALL.md](../../INSTALL.md). That also sets up the tunnel.
-- One signed-in agent on each machine, the main PC included: Claude Code or Copilot CLI. Codex is not covered by the agent checks.
+- One signed-in agent on each machine, the main PC included: Claude Code, Copilot CLI, or on a devbox the Copilot app. Codex is not covered by the agent checks.
 - For the Git checks: `git` on every machine, and a private scratch repository that all of them can push to. Without `--repo`, those checks are skipped.
 - Node.js 22.13 or later on the main PC, for this test kit.
 - Sleep turned off on the main PC.
@@ -20,7 +20,7 @@ From this folder:
 node itest.mjs setup --boxes devbox-1=claude --main claude --repo <scratch repo URL>
 ```
 
-`--boxes` names each devbox and its agent, `claude` or `copilot`. For two, use `--boxes devbox-1=claude,devbox-2=copilot`. `--main` is the agent on the main PC, `claude` if you leave it out.
+`--boxes` names each devbox and its agent: `claude`, `copilot` (the command line program) or `copilot-app`. With `copilot-app`, the script asks you to paste two prompts into the app and to press Enter when it has finished. `copilot` also works as a command on some machines that only have the app, so if `copilot --version` prints no version, use `copilot-app`. For two, use `--boxes devbox-1=claude,devbox-2=copilot`. `--main` is the agent on the main PC, `claude` if you leave it out; it cannot be `copilot-app`.
 
 It prints the path of one script per devbox. Copy each script to its box. The isolated machine is a second token on the last box; to use a separate devbox for it, add `--isolated devbox-3`.
 
@@ -62,15 +62,15 @@ The agents may use only the bridge's tools. Each makes two short runs per test, 
 
 ## What it changes on each machine
 
-It runs the bridge's own setup script with a token for the test hub. That replaces the bridge's registration in Claude Code, Copilot CLI and Codex, the hooks of Claude and Copilot, and `~\.context-bridge\curl.txt`. At the end it puts everything back, including your normal bridge and its token, so a devbox does not have to join again. Wait for "Finished" on a devbox and "Done" on the main PC before closing the window. If a run was interrupted, the next run puts things back first. `-Keep` skips putting things back.
+It runs the bridge's own setup script with a token for the test hub. That replaces the bridge's registration in Claude Code, Copilot and Codex, the hooks of Claude and Copilot, and `~\.context-bridge\curl.txt`. At the end it puts everything back, including your normal bridge and its token, so a devbox does not have to join again. Wait for "Finished" on a devbox and "Done" on the main PC before closing the window. If a run was interrupted, the next run puts things back first. `-Keep` skips putting things back.
 
 Test branches named `itest/...` stay in the scratch repository.
 
 ## If something goes wrong
 
-- **"No answer yet" on a devbox:** the test hub must be running, and the tunnel on both machines. On a devbox, the small "connect" window of the bridge program holds the tunnel and can stay open during the test; `start.ps1` starts the tunnel on a devbox that was set up with the scripts. On the main PC, `start.ps1` also starts your normal hub, so close that window again.
+- **"No answer yet" on a devbox:** the test hub must be running, and the tunnel on both machines. On a devbox, `start.ps1` starts the tunnel, and its window can stay open during the test. On the main PC, `start.ps1` also starts your normal hub, so close that window again.
 - **"The hub does not know this token":** your normal hub is answering, or `setup` ran again after you copied the script.
-- **"Your normal bridge was not fully reconnected":** run `install.ps1 main` again on the main PC. On a devbox, open the bridge program again, or run `install.ps1 devbox` if it was set up with the scripts. It keeps its access.
+- **"Your normal bridge was not fully reconnected":** run `install.ps1 main` again on the main PC. On a devbox, run `install.ps1 devbox` again. It needs no invite.
 - **Only the agent checks fail:** the agent's own output is on the devbox screen, and for the main PC in `main-pc.log` next to the report. Check that it is signed in. If `HTTP_PROXY` is set there, also set `NO_PROXY=127.0.0.1,localhost`.
 - **Start over:** `node itest.mjs setup --force ...`, then copy the scripts again. Everything is in `~\.context-bridge-itest`, which you can delete when you are finished.
 
