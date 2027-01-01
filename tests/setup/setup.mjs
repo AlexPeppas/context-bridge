@@ -126,6 +126,15 @@ try {
   assert.equal(JSON.parse(fs.readFileSync(box('devbox.json'), 'utf8')).tunnel, TUNNEL);
   assert.ok(!fs.existsSync(box('bin', 'bridge.old')), 'an identical program was replaced');
   step('Opened again after the main PC got a new tunnel, it finds that one, needs no approval and keeps its token');
+
+  fs.writeFileSync(box('connect.id'), 'stop');
+  await until('the connection closes', async () => !(await answers(boxPort)));
+  const shell = isWindows ? 'powershell.exe' : 'pwsh';
+  const scripts = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(repo, 'install.ps1'), 'devbox'], { env, encoding: 'utf8', timeout: 90_000 });
+  assert.equal(scripts.status, 0, scripts.stdout + scripts.stderr);
+  assert.match(scripts.stdout, /READY: devbox-7/);
+  assert.equal(/Bearer ([^"]+)/.exec(fs.readFileSync(box('curl.txt'), 'utf8'))[1], token);
+  step('A devbox that stops using the program continues with the scripts, without an invite');
   console.log('\nALL PASSED');
 } catch (e) {
   console.error(e);
