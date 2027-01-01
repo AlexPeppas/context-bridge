@@ -10,8 +10,8 @@ const hub=spawn(prog,['hub'],{env}),model=spawn(process.execPath,[path.join(impo
 await new Promise(r=>setTimeout(r,2500));
 // What install.ps1 leaves behind, without the personal hooks file: only the plugin can produce notices.
 fs.mkdirSync(path.join(home,'.context-bridge'));fs.writeFileSync(path.join(home,'.context-bridge','curl.txt'),`header = "Authorization: Bearer ${box.token}"\nsilent\nnoproxy = "127.0.0.1"\n`);
-const cop=(line)=>{const r=spawnSync(W?'cmd':'sh',[W?'/c':'-c','copilot '+line],{cwd:work,encoding:'utf8',timeout:90000,env:{...env,COPILOT_PROVIDER_BASE_URL:'http://127.0.0.1:18999/v1',COPILOT_MODEL:'x',COPILOT_AUTO_UPDATE:'false'}});return `${r.status} ${r.stdout}${r.stderr}`.trim()};
-console.log(cop('--version'));console.log(cop('plugin marketplace add "'+(source??market)+'"'));console.log(cop('plugin install context-bridge@context-bridge'));console.log(cop('plugin list'));
+const cop=(line,cwd=work)=>{const r=spawnSync(W?'cmd':'sh',[W?'/c':'-c','copilot '+line],{cwd,encoding:'utf8',timeout:90000,env:{...env,COPILOT_PROVIDER_BASE_URL:'http://127.0.0.1:18999/v1',COPILOT_MODEL:'x',COPILOT_AUTO_UPDATE:'false'}});return `${r.status} ${r.stdout}${r.stderr}`.trim()};
+console.log(cop('--version'));console.log(cop('plugin marketplace add '+(source??'.'),market));console.log(cop('plugin install context-bridge@context-bridge'));console.log(cop('plugin list'));
 const send=(name,args)=>fetch('http://127.0.0.1:8787/mcp',{method:'POST',headers:{Authorization:`Bearer ${main.token}`,Accept:'application/json, text/event-stream','Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
 const file=path.join(market,'plugins','context-bridge','com.github.copilot','hooks','hooks.json');
 const all=JSON.parse(fs.readFileSync(file,'utf8'));let bad=0;
