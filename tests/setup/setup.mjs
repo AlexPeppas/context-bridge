@@ -124,6 +124,7 @@ try {
   assert.equal(/Bearer ([^"]+)/.exec(fs.readFileSync(box('curl.txt'), 'utf8'))[1], token);
   await until('the devbox answers', () => answers(boxPort));
   assert.equal(JSON.parse(fs.readFileSync(box('devbox.json'), 'utf8')).tunnel, TUNNEL);
+  assert.ok(!fs.existsSync(box('bin', 'bridge.old')), 'an identical program was replaced');
   step('Opened again after the main PC got a new tunnel, it finds that one, needs no approval and keeps its token');
   console.log('\nALL PASSED');
 } catch (e) {

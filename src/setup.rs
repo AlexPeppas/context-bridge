@@ -188,13 +188,23 @@ fn install_self(home: &Path) -> Result<PathBuf> {
     if target.exists() && dunce::canonicalize(&target)? == dunce::canonicalize(&current)? {
         return Ok(target);
     }
-    let new = bin.join("bridge.new");
-    fs::copy(&current, &new)?;
-    if target.exists() {
-        // Windows cannot overwrite a running program, but it can rename one.
-        fs::rename(&target, bin.join("bridge.old"))?;
+    let program = fs::read(&current)?;
+    if fs::read(&target).is_ok_and(|installed| installed == program) {
+        return Ok(target);
     }
-    fs::rename(&new, &target)?;
+    let (new, old) = (bin.join("bridge.new"), bin.join("bridge.old"));
+    fs::copy(&current, &new)?;
+    let had_one = target.exists();
+    if had_one {
+        // Windows cannot overwrite a running program, but it can rename one.
+        fs::rename(&target, &old)?;
+    }
+    if let Err(e) = fs::rename(&new, &target) {
+        if had_one {
+            fs::rename(&old, &target)?;
+        }
+        return Err(e).with_context(|| format!("Could not put the program in {}. Security software may have removed it", bin.display()));
+    }
     Ok(target)
 }
 
