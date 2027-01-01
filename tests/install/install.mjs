@@ -89,7 +89,7 @@ function machine(name) {
   };
   assert.equal(ps('-Command', '$HOME').out.trim(), home, 'PowerShell would use a real home folder; stopping');
   return {
-    home, ps, file: (...p) => path.join(home, '.context-bridge', ...p),
+    home, env, ps, file: (...p) => path.join(home, '.context-bridge', ...p),
     install: (...args) => {
       const r = ps('-File', path.join(app, 'install.ps1'), ...args);
       const curl = path.join(home, '.context-bridge', 'curl.txt');
@@ -99,7 +99,8 @@ function machine(name) {
       return r;
     },
     bridge: (...args) => {
-      const r = spawnSync(path.join(home, '.context-bridge', 'bin', program), args, { env, encoding: 'utf8' });
+      const extra = typeof args.at(-1) === 'object' ? args.pop() : {};
+      const r = spawnSync(path.join(home, '.context-bridge', 'bin', program), args, { env: { ...env, ...extra }, encoding: 'utf8' });
       assert.equal(r.status, 0, r.stderr);
       return r.stdout;
     },
@@ -161,6 +162,28 @@ try {
   assert.notEqual(pid(), before, 'the hub was not restarted');
   assert.equal(token(main), mainToken);
   step('A new version replaces the program and restarts the hub');
+
+  const cargo = fs.readFileSync(path.join(app, 'Cargo.toml'), 'utf8');
+  fs.writeFileSync(path.join(app, 'Cargo.toml'), 'version = "99.0.0"\n');
+  r = main.install('main');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /99\.0\.0 is not published yet[\s\S]*READY/);
+  fs.writeFileSync(path.join(app, 'Cargo.toml'), cargo);
+  step('While a newer program is not published yet, the installed one is kept');
+
+  // A hub started for a trial in another folder holds the pid, but nothing answers on this port.
+  main.stop('hub');
+  main.bridge('init', '--port', String(port + 2), { CONTEXT_BRIDGE_HOME: main.file('trial') });
+  const quiet = isWindows ? '' : `-RedirectStandardOutput '${main.file('trial.log')}' -RedirectStandardError '${main.file('trial.err.log')}'`;
+  const started = main.ps('-Command', `$env:CONTEXT_BRIDGE_HOME = '${main.file('trial')}'; $p = Start-Process '${main.file('bin', program)}' hub -PassThru ${quiet}; "$($p.Id) $($p.StartTime.Ticks)"`).out.trim();
+  fs.writeFileSync(main.file('hub.pid'), started);
+  main.env.CONTEXT_BRIDGE_HOME = main.file('trial');
+  r = main.install('main');
+  delete main.env.CONTEXT_BRIDGE_HOME;
+  assert.equal(r.code, 0, r.out);
+  assert.equal(token(main), mainToken);
+  assert.notEqual(pid(), started);
+  step('A hub that runs for another folder is replaced, and a test folder set in the window is ignored');
 
   const { invite, command } = JSON.parse(main.bridge('invite', 'devbox-1', '--json'));
   assert.ok(command.endsWith(`devbox -Invite ${invite}`));

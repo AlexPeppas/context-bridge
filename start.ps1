@@ -2,10 +2,12 @@
 # Does nothing for parts that already run. Use it after a reboot.
 #
 #   powershell -ExecutionPolicy Bypass -File .\start.ps1
-param([switch]$RestartHub, [switch]$RestartTunnel) # install.ps1 uses these after replacing the program or the tunnel
+param([switch]$RestartHub, [switch]$RestartTunnel) # install.ps1 uses these after replacing the program or the tunnel, or when the hub does not answer
 $ErrorActionPreference = 'Stop'
 $onWindows = $env:OS -eq 'Windows_NT'
 $dir = Join-Path $HOME '.context-bridge'
+# A test folder set in this window must not send the program elsewhere than these scripts.
+$env:CONTEXT_BRIDGE_HOME = $null
 
 # The process this script started earlier. The start time tells it apart from a later process with the same id.
 function Get-Started([string]$part) {

@@ -13,6 +13,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $onWindows = $env:OS -eq 'Windows_NT'
 $home_ = Join-Path $HOME '.context-bridge'
+# A test folder set in this window must not send the program elsewhere than these scripts.
+$env:CONTEXT_BRIDGE_HOME = $null
 $curl = if ($onWindows) { 'curl.exe' } else { 'curl' }
 $bridge = Join-Path (Join-Path $home_ 'bin') $(if ($onWindows) { 'bridge.exe' } else { 'bridge' })
 $self = 'powershell -ExecutionPolicy Bypass -File .\install.ps1 ' + $Role
@@ -63,6 +65,10 @@ function Install-Bridge {
   if (-not $onWindows) { chmod +x $new }
   if (-not (Test-Version $new $version)) {
     Remove-Item $new
+    if (Test-Path $bridge) {
+      Write-Host "Version $version is not published yet, so this PC keeps $((Invoke-Tool $bridge @('--version')).Text) for now. Run this again later to update."
+      return $false
+    }
     Stop-ForPerson "The program for version $version is not published. Run `"git pull`" here. If that changes nothing, GitHub may still be building it: wait 10 minutes. Then run this again:`n  $self"
   }
   # Windows cannot overwrite a running program, but it can rename one.
@@ -148,7 +154,9 @@ if ($Role -eq 'main') {
     $newTunnel = $true
   }
 
-  & (Join-Path $PSScriptRoot 'start.ps1') -RestartHub:$changed -RestartTunnel:$newTunnel
+  $answer = Get-HubStatus @() # a hub says 401 to a request without a token, and 000 means that nothing answers
+  if ($answer -notin '401', '000') { throw "Another program answers on port $Port. Close it, then run this again." }
+  & (Join-Path $PSScriptRoot 'start.ps1') -RestartHub:($changed -or $answer -eq '000') -RestartTunnel:$newTunnel
   Wait-Hub 'The hub did not start. Run ".\bridge hub" to see why.'
 
   $token = $null
