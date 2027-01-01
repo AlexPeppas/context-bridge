@@ -1,0 +1,6 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "context-bridge",
+  "description": "Tells Copilot sessions about new items and matching findings from your other machines. Needs a machine set up with install.ps1, which holds the token.",
+  "version": "1.0.0"
+}

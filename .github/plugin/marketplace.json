@@ -1,0 +1,12 @@
+{
+  "name": "context-bridge",
+  "owner": { "name": "Context bridge" },
+  "plugins": [
+    {
+      "name": "context-bridge",
+      "description": "Tells Copilot sessions about new items and matching findings from your other machines",
+      "version": "1.0.0",
+      "source": "./plugins/context-bridge"
+    }
+  ]
+}

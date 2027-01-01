@@ -59,6 +59,16 @@ Open the program again after installing another agent, or to update it with a ne
 
 If an agent runs it, start it without waiting for it to end: show the person the sign-in and the code. It waits 10 minutes for the approval.
 
+## Notices in the Copilot app
+
+GitHub documents personal hooks in `~\.copilot\hooks` only for the Copilot CLI. For the Copilot app it documents repository hooks and hooks from plugins, so this repository is also a plugin marketplace. A person adds the plugin once on each machine that uses the app, after `install.ps1` has finished there:
+
+1. In the app, open **Customize** and select the marketplace settings control next to the marketplace dropdown. Add `AlexPeppas/context-bridge`. The account signed in to the app needs access to this repository.
+2. Find `context-bridge` in **Customize** and select **Install**.
+3. Start a new session.
+
+The plugin holds only the hook commands. They read this machine's token from `~\.context-bridge\curl.txt` and call port 8787, so it does not work with another port. It is safe next to the CLI's hooks: each session is told about an item once. Company policy can block plugins or hooks. If it does, ask your administrator; the bridge's tools work without the notices.
+
 ## What gets changed
 
 - **Claude Code:** a user-level MCP server named `context-bridge`, and four hooks in `settings.json` that announce new items and point to findings from other machines that match the work. The previous file is kept as `settings.json.before-context-bridge`. The hooks send the hub each hook event, including tool output; the hub compares the prompt, web searches and errors from failed commands with the findings it holds, in memory only. It stores neither prompts nor tool output, and logs only which finding it pointed to.
