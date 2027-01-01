@@ -72,6 +72,7 @@ Test branches named `itest/...` stay in the scratch repository.
 - **"The hub does not know this token":** your normal hub is answering, or `setup` ran again after you copied the script.
 - **"Your normal bridge was not fully reconnected":** run `install.ps1 main` again on the main PC. On a devbox, run `install.ps1 devbox` again. It needs no invite.
 - **Only the agent checks fail:** the agent's own output is on the devbox screen, and for the main PC in `main-pc.log` next to the report. Check that it is signed in. If `HTTP_PROXY` is set there, also set `NO_PROXY=127.0.0.1,localhost`.
+- **Only "told about a new item without asking" fails for `copilot-app`:** the app gets its notices from a plugin. See "Notices in the Copilot app" in [INSTALL.md](../../INSTALL.md). The bridge's tools work without it.
 - **Start over:** `node itest.mjs setup --force ...`, then copy the scripts again. Everything is in `~\.context-bridge-itest`, which you can delete when you are finished.
 
 `sim/dry-run.sh` is the Linux dry run. Its first lines list what it needs.
