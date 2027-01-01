@@ -129,6 +129,9 @@ try {
   step('Opened again after the main PC got a new tunnel, it finds that one, needs no approval and keeps its token');
 
   fs.writeFileSync(box('connect.id'), 'stop');
+  await new Promise((r) => setTimeout(r, 3000)); // the program checks each second
+  // On Windows it ended the stand-in's .cmd, but not the Node.js process behind it. The real devtunnel is one process.
+  if (isWindows) for (const c of tunnels()) kill(c.at(-1));
   await until('the connection closes', async () => !(await answers(boxPort)));
   const shell = isWindows ? 'powershell.exe' : 'pwsh';
   const scripts = spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(repo, 'install.ps1'), 'devbox'], { env, encoding: 'utf8', timeout: 90_000 });
