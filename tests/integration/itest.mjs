@@ -146,6 +146,7 @@ async function run() {
   if (!fs.existsSync(stateFile)) throw new Error('Run "setup" first.');
   const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
   if (!state.machines) throw new Error('This was set up with an older version of the kit. Run "setup --force" again.');
+  if (!fs.existsSync(state.bridge)) throw new Error(`The bridge program is no longer at ${state.bridge}. Run "setup --force" again, and copy the new scripts to the devboxes.`);
   const { machines, boxes, isolated, repo, port, mainToken } = state;
   const minutes = Number(values.timeout ?? 60);
   await new Promise((resolve, reject) => {
@@ -217,7 +218,7 @@ async function run() {
     const tunnel = installed(state.bridge).tunnel ?? '<tunnel>';
     console.log(`Run ${id}: the test hub is up on 127.0.0.1:${port}.
 1. The tunnel must be running here (devtunnel host ${tunnel}) and on each devbox (devtunnel connect ${tunnel}).
-   Machines set up with install.ps1 already have it; start.ps1 starts it on a devbox.
+   It normally runs already. Opening the bridge program on a devbox starts it there.
 2. On each devbox: powershell -ExecutionPolicy Bypass -File .\\itest-<box>.ps1
 Waiting for ${[...new Set([...boxes.map((b) => b.name), isolated.host])].join(', ')} (up to ${minutes} min; Ctrl+C stops early and still writes a report).\n`);
 

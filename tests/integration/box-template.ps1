@@ -198,7 +198,7 @@ function Disconnect-Box {
     try {
       $token = [regex]::Match([IO.File]::ReadAllText($savedCurl), 'Bearer ([^"\s]+)').Groups[1].Value
       $port = $Config.port
-      # install.ps1 keeps the port in config.json on the main PC and in devbox.json on a devbox.
+      # The port is in config.json on the main PC and in devbox.json on a devbox.
       foreach ($f in 'config.json', 'devbox.json') {
         $f = Join-Path $BridgeDir $f
         if (Test-Path -LiteralPath $f) { $port = ([IO.File]::ReadAllText($f) | ConvertFrom-Json).port }
@@ -207,7 +207,7 @@ function Disconnect-Box {
       Invoke-BridgeSetup $text | Out-Null
       Say 'Connected this box to your normal bridge again.'
     }
-    catch { Write-Warning "Your normal bridge was not fully reconnected: $($_.Exception.Message) Run install.ps1 $(if ($Config.isMain) { 'main' } else { 'devbox' }) again; it needs no new invite." }
+    catch { Write-Warning "Your normal bridge was not fully reconnected: $($_.Exception.Message) $(if ($Config.isMain) { 'Run install.ps1 main again.' } else { 'Open the bridge program on this devbox again, or run install.ps1 devbox if it was set up with that. It keeps its access.' })" }
     Copy-Item -LiteralPath $savedCurl $curlFile -Force
   }
   else { Remove-Item -LiteralPath $curlFile -Force -ErrorAction SilentlyContinue }

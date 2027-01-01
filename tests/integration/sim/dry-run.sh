@@ -5,6 +5,8 @@
 # scripted-model.mjs in place of a model.
 # Usage: dry-run.sh <bridge program> [one|two|three] [cli|lying]
 # INSTALLED=1 starts from boxes that already have a normal bridge.
+# CONNECT=1 (with INSTALLED=1) lets the real "bridge connect" hold each box's tunnel, as bridge.exe does.
+# DROP_AFTER=<seconds> also cuts each of those tunnels once.
 # KEEP_FIRST=1 leaves the boxes connected after the first of RUNS=2, as an interrupted run would.
 # Its own network, so several dry runs can go at once.
 if [ -z "${ITEST_SIM:-}" ]; then exec env ITEST_SIM=1 unshare -n "$0" "$@"; fi
@@ -35,10 +37,15 @@ kill \$pid; exit \$code
 SHIM
   chmod +x "$tmp/bin/$h"
 done
+cat >"$tmp/bin/devtunnel" <<SHIM
+#!/usr/bin/env bash
+exec python3 -I "$sim/tunnel.py" connect "$tmp/tunnel.sock"
+SHIM
+chmod +x "$tmp/bin/devtunnel"
 # Everything about a box that the test must leave unchanged.
 state() (
   cd "$tmp/$1/home"
-  for f in .context-bridge/* .claude/settings.json .claude/settings.json.before-context-bridge .codex/config.toml .copilot/hooks/*; do [ -f "$f" ] && sha256sum "$f"; done
+  for f in .context-bridge/* .claude/settings.json .claude/settings.json.before-context-bridge .codex/config.toml .copilot/hooks/*; do [ "$f" = .context-bridge/connect.id ] || [ ! -f "$f" ] || sha256sum "$f"; done
   for f in .claude.json .copilot/mcp-config.json; do
     node -e 'let s = {}; try { s = JSON.parse(fs.readFileSync(process.argv[1])).mcpServers ?? {}; } catch {} console.log(process.argv[1], JSON.stringify(s))' "$f"
   done
@@ -70,9 +77,12 @@ pids=(); keep=; if [ -n "${KEEP_FIRST:-}" ] && [ "$run" = 1 ]; then keep=-Keep; 
 for b in "${boxes[@]}"; do
   if [ "$b" = "${ABSENT:-}" ]; then continue; fi
   unshare -n -u bash -c '
-    hostname "'$b'-pc"; python3 -I "'$sim'/tunnel.py" connect "'$tmp'/tunnel.sock" & t=$!
+    hostname "'$b'-pc"
     export HOME="'$tmp/$b'/home" PATH="'$tmp'/bin:$PATH"
-    cd "$HOME"; pwsh -NoProfile -File "'$tmp'/main/copy-to-devboxes/itest-'$b'.ps1" '$keep'; kill $t' >"$tmp/$b.log" 2>&1 &
+    if [ -n "${CONNECT:-}" ]; then "'$bridge'" connect & else devtunnel connect & fi; t=$!
+    if [ -n "${DROP_AFTER:-}" ]; then (sleep "$DROP_AFTER"; echo "cutting the tunnel"; pkill -P $t) & fi
+    cd "$HOME"; pwsh -NoProfile -File "'$tmp'/main/copy-to-devboxes/itest-'$b'.ps1" '$keep'
+    if [ -n "${CONNECT:-}" ]; then kill -0 $t && echo "bridge connect is still running"; fi; pkill -P $t; kill $t' >"$tmp/$b.log" 2>&1 &
   pids+=($!)
 done
 status=0; HOME=$tmp/main-pc/home PATH=$tmp/bin:$PATH node "$kit/itest.mjs" run --simulated --timeout "${TIMEOUT:-5}" || status=$?
