@@ -62,7 +62,7 @@ if (name === 'devtunnel') {
   if (args[0] === 'create') console.log('Tunnel ID             : ' + args[1] + '.usw2');
   if (args[0] === 'show' && !fs.existsSync(${JSON.stringify(calls)} + '.created')) process.exit(2);
   if (args[0] === 'port') fs.writeFileSync(${JSON.stringify(calls)} + '.created', '');
-  if (args[0] === 'host' || args[0] === 'connect') setTimeout(() => {}, 120000);
+  if (args[0] === 'host' || args[0] === 'connect') { fs.appendFileSync(${JSON.stringify(calls)} + '.pids', process.pid + '\\n'); setTimeout(() => {}, 120000); }
 }
 `);
 for (const name of ['devtunnel', 'claude', 'copilot', 'codex']) {
@@ -229,5 +229,9 @@ try {
 } finally {
   for (const [m, part] of [[main, 'hub'], [main, 'tunnel'], [box, 'tunnel']]) m.stop(part);
   await new Promise((resolve) => setTimeout(resolve, 500));
+  // Ending a stand-in's .cmd window on Windows leaves its Node.js process, which keeps the folder in use.
+  for (const pid of fs.existsSync(`${calls}.pids`) ? fs.readFileSync(`${calls}.pids`, 'utf8').trim().split('\n') : []) {
+    try { process.kill(Number(pid)); } catch { /* already ended */ }
+  }
   fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
